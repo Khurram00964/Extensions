@@ -4031,3 +4031,22 @@ Stage Summary:
 - ★ v16.14 RELEASE published on the build repo (downloads page auto-links releases/latest); dist repo untouched by design — user tests first, PAT2 arrives later.
 - ★ WebView random-URL root cause fixed at the anime level (getAnimeUrl); episode level was already correct since v16.27.
 - ★ "Only 1080p" = single-variant masters at source (live-verified exhaustively); extension now recovers transient partial variant failures and logs the single-variant case clearly.
+
+---
+Task ID: anikoto-session-65
+Agent: Main Agent (Z.ai Code)
+Task: v16.17 — (1) true multi-audio support, (2) fix concurrent multi-episode downloads, (3) servers not working, (4) missing qualities. Plus: relocate the repo to Khurram00964/Extensions, full CI setup (matrix build + signed releases) with new signing keystores, referencing the yuzono Anikoto (anikototheme multisrc) + Anichi implementations.
+
+Work Log:
+- References located & analyzed: yuzono/aniyomi-extensions is DMCA-blocked (2026-02-05, crunchyroll) — recovered the anikototheme multisrc source via the salmanbappi/sb-extensions-source mirror (versionCode 65); Anichi v16.14 APK pulled from the yuzono dist CDN and decompiled (jadx) — it is the same theme family and revealed the multi-audio mechanism (HLS #EXT-X-MEDIA TYPE=AUDIO renditions → Video.audioTracks) and the audio-version Hoster scheme (Sub/HSub/H-Sub/S-Sub/Dub/A-Dub).
+- Multi-audio: AudioTrackData model + parseAudioRenditions on all 3 extraction flows + kind="audio"/"thumbnails" handling for getSources tracks (audio tracks were previously mis-served as subtitles) + proxy routes /audio /aseg /amap /atrack + getAudioTracks → Video.audioTracks (was hard-coded emptyList).
+- Concurrency: replaced swap-and-stop activeProxyServer with per-episode registry (cap 4, idle-most eviction, same-episode-only replacement); resolveVideo cancels prefetch only on the owning server; cacheSegment race fixed; single-flight segment fetching (putIfAbsent).
+- Self-healing (yuzono parity): VariantState in-place segment-URL re-mints (variant → master escalation) + 2-min proactive refresh + requireValidSegment (anti-bot HTML/JSON/GIF never cached as video).
+- Servers: fetchWithRetry (2× + 500ms) on /ajax/server/list + /ajax/server?get= + mapper; alphanumeric data-id regex; dedup key includes full quality ladder.
+- Qualities: ladder MERGE across CDN candidates (missing qualities filled from whichever candidate loaded them); label snapping to the standard ladder; height from NAME when RESOLUTION missing.
+- Version: extVersionCode 17 ("16.17") — supersedes dist 16.13 and test builds 14–16; extVersionId stays 11.
+- Repo: pristine import committed to Khurram00964/Extensions; CI build.yml rewritten as parallel matrix; release.yml/deploy-pages.yml/site-config/next.config rebranded (basePath /EXTENSIONS → /Extensions — Pages paths are case-sensitive); NEW keystores generated and uploaded as Actions secrets (old keystores unreachable — devices on old-key APKs must uninstall once; documented).
+- Pages enable blocked by PAT permission (needs pages:write) — one-click manual step left for the repo owner: Settings → Pages → Source: GitHub Actions.
+
+Stage Summary:
+- v16.17 staged for release: multi-audio in-stream tracks, concurrent downloads fixed, self-healing CDN pipeline, server/quality reliability improvements, new repo fully CI-wired with signed-release secrets.

@@ -17,15 +17,15 @@
 | **versionId** | `11` (STABLE) | Bumping orphans saved anime. NEVER change. |
 | **Package** | `eu.kanade.tachiyomi.animeextension.en.anikoto180` | Distinguishes from other publishers (s49) |
 | **extClass** | `eu.kanade.tachiyomi.animeextension.en.anikoto.Anikoto` | FULL path, no leading dot (applicationId ≠ source package) |
-| **versionCode** | `13` | Bump per build. ★ Test-build numbers are NOT reserved (s58): internal builds used 16.13-test…16.16; the DIST release after them took v16.13 (user's explicit instruction, s64) — the dist line jumps 16.12 → 16.13 and carries ALL test-build fixes |
-| **versionName** | `16.13` | = `16.<extVersionCode>` (auto-derived) |
+| **versionCode** | `17` | Bump per build. v16.17 (session 65) supersedes the 16.13 dist release and the 16.14–16.16 test builds (codes 14–16) — devices on ANY of them get the in-app update |
+| **versionName** | `16.17` | = `16.<extVersionCode>` (auto-derived) |
 | **Target site** | `anikototv.to` | |
-| **Signing key** | `anikoto-release.jks` (SHA-256 `B4:67:CA:…:6A:5A`, alias `anikoto`) | At `DEV/anikoto-release.jks` — keep secure |
-| **Current release** | `aniyomi-en.anikoto180-v16.13-release.apk` | 296,874 B · MD5 `21f9e7f8c5d8cf15819ba6cade877416` · SHA256 `2f51bd5b…5dce0` · published 2026-10-07 (session 64, DIST release) |
+| **Signing key** | `anikoto-release.jks` (alias `anikoto`) | ★ session 65: NEW keystore (the old one exists only as Actions secrets on the old repo, unreachable) — uploaded as secret `ANIKOTO_KEYSTORE_BASE64` on `Khurram00964/Extensions`; backup copy kept by the project owner |
+| **Current release** | `aniyomi-en.anikoto180-v16.17-release.apk` | ★ session 65: multi-audio + concurrent downloads + self-healing pipeline — see session log 2026-12-12 |
 
 ## Build (⚠️ GitHub Actions ONLY — never install the Android SDK in a sandbox)
 
-All builds run on CI (`testplay-byte/EXTENSIONS` → workflow `release.yml`, signs with the
+All builds run on CI (`Khurram00964/Extensions` → workflow `release.yml`, signs with the
 repo keystore). Full recipe: [`AGENT_ONBOARDING.md`](AGENT_ONBOARDING.md) §5–§6.
 
 ```bash
@@ -33,7 +33,7 @@ repo keystore). Full recipe: [`AGENT_ONBOARDING.md`](AGENT_ONBOARDING.md) §5–
 # → signed APKs appear ONLY as workflow artifact test-build-apks-v16.X (no Release, no dist change)
 curl -s -X POST -H "Authorization: token $TOKEN" \
   -H "Accept: application/vnd.github+json" \
-  https://api.github.com/repos/testplay-byte/EXTENSIONS/actions/workflows/release.yml/dispatches \
+  https://api.github.com/repos/Khurram00964/Extensions/actions/workflows/release.yml/dispatches \
   -d '{"ref":"main","inputs":{"tag":"v16.X","publish":"false"}}'
 
 # RELEASE (only on explicit user go-ahead): tag the release commit → CI builds + creates the GitHub Release
