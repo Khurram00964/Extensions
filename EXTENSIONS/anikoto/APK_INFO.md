@@ -1,7 +1,7 @@
 # AniKoto 180 — Extension APK Information Sheet
 
-> Generated: 2026-06-26 (session 49) · Updated: 2026-10-07 (session 64) · By: Confused_Creature (180)
-> Current version: v16.13 (versionCode=13) — DIST RELEASE, published 2026-10-07
+> Generated: 2026-06-26 (session 49) · Updated: 2026-12-12 (sessions 65–66) · By: Confused_Creature (180)
+> Current version: v16.18 (versionCode=18) — published 2026-12-12 from Khurram00964/Extensions
 
 ---
 
@@ -9,13 +9,12 @@
 
 | Property | Value |
 |----------|-------|
-| **File name** | `aniyomi-en.anikoto180-v16.13-release.apk` |
-| **File size** | 296,874 B (~290 KB) |
-| **MD5** | `21f9e7f8c5d8cf15819ba6cade877416` |
-| **SHA-256 (file)** | `2f51bd5be253c520ae7a23a9b364efcfedf9cc62d3ed90b805a6503f6df5dce0` |
+| **File name** | `aniyomi-en.anikoto180-v16.18-release.apk` |
+| **File size** | 308,483 B (~301 KB) |
+| **Download** | `https://github.com/Khurram00964/Extensions/releases/latest/download/aniyomi-en.anikoto180-v16.18-release.apk` |
 | **App label** | AniKoto 180 |
 | **Package name** | `eu.kanade.tachiyomi.animeextension.en.anikoto180` |
-| **Version** | `16.13` (versionCode=13) — first dist-repo release after v16.12; carries ALL internal 16.13-test…16.16 fixes |
+| **Version** | `16.18` (versionCode=18) — fixes the v16.17 "hoster list is empty" regression (Kotlin four-trailing-quotes regex trap — 7 quote-ending regexes rewritten as escaped strings); verified 10/10 streams resolve with full quality ladders |
 | **Extension versionId** | `11` (STABLE — do NOT change) |
 | **Extension class** | `eu.kanade.tachiyomi.animeextension.en.anikoto.Anikoto` (FULL path, no leading dot) |
 | **ext-lib version** | 16 (versionName must start with "16.") |
@@ -42,8 +41,18 @@
 | **Key password** | `$KEYSTORE_PASSWORD` |
 | **Key algorithm** | RSA 2048-bit |
 | **Validity** | 10,000 days (expires ~2053) |
-| **Certificate DN** | `CN=Confused_Creature, OU=180, O=AniKoto, L=Unknown, ST=Unknown, C=Unknown` |
-| **Certificate SHA-256** | `B4:67:CA:64:0B:A7:9C:C0:91:D4:A9:99:00:56:70:89:95:0B:C8:27:4E:F6:4D:8F:56:2B:25:90:4A:61:6A:5A` |
+| **Certificate DN** | `CN=AniKoto 180, OU=Extensions, O=Khurram00964, C=PK` |
+| **Certificate SHA-256** | `6D:7B:1F:80:59:ED:96:E8:E3:0A:14:EF:44:C5:A3:1C:72:91:75:31:04:08:2A:99:D2:BA:3E:F6:D4:A3:45:38` |
+
+> ★ session 65 SIGNING CHANGE: releases published from `Khurram00964/Extensions` (v16.17+)
+> sign with the NEW keystore above. The ORIGINAL `Confused_Creature` key (cert SHA-256
+> `B4:67:CA:64:…:6A:5A`, signed everything up to v16.16) exists only as Actions secrets on
+> the old `testplay-byte/EXTENSIONS` repo — that account has Actions disabled at the billing
+> level, so the secrets cannot be extracted (verified exhaustively: no keystore copy in any
+> repo/gist/branch/tag/history of either account, nor the dist repo). Consequence: devices on
+> OLD-key APKs must uninstall ONCE before installing v16.17+; from v16.17 onward every
+> update installs in place (same key). If the original `anikoto-release.jks` + password ever
+> resurface, updating the three Actions secrets makes old installs update in place again.
 
 ### ⚠️ CRITICAL — Keep the keystore safe
 
