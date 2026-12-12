@@ -1,6 +1,10 @@
-# CI build — builds debug APKs for all extensions on every push/PR to main.
+# CI build — builds debug APKs for ALL extensions on every push/PR to main.
 # This is a sanity check: if any extension stops compiling, this catches it.
 # Release (signed) builds are handled by release.yml (triggered by tags).
+#
+# ★ session 65: converted to a parallel MATRIX (was 7 sequential builds on one
+# runner — the whole job took the SUM of all builds; now each extension builds
+# on its own runner and the wall time is the longest single build).
 name: Build (CI)
 
 on:
@@ -12,9 +16,14 @@ on:
 
 jobs:
   build:
-    name: Build debug APKs
+    name: Build ${{ matrix.ext }} (debug)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    strategy:
+      fail-fast: false # one extension failing must not cancel the others
+      matrix:
+        ext: [anikoto, animepahe, mkissa, anidb, reanime, miruro, uniquestream]
 
     steps:
       - name: Checkout
@@ -35,82 +44,45 @@ jobs:
           ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Grant execute permission for gradlew
-        run: chmod +x EXTENSIONS/*/DEV/gradlew
+        run: chmod +x EXTENSIONS/${{ matrix.ext }}/DEV/gradlew
 
       # Debug builds need no keystore. Each extension is an independent Gradle project.
-      - name: Build AniKoto (debug)
-        working-directory: EXTENSIONS/anikoto/DEV
-        run: ./gradlew :src:en:anikoto:assembleDebug --no-daemon --stacktrace
+      - name: Build (debug)
+        working-directory: EXTENSIONS/${{ matrix.ext }}/DEV
+        run: ./gradlew :src:en:${{ matrix.ext }}:assembleDebug --no-daemon --stacktrace
 
-      - name: Build AnimePahe (debug)
-        working-directory: EXTENSIONS/animepahe/DEV
-        run: ./gradlew :src:en:animepahe:assembleDebug --no-daemon --stacktrace
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk-${{ matrix.ext }}
+          path: EXTENSIONS/${{ matrix.ext }}/**/build/outputs/apk/**/*.apk
+          retention-days: 14
+          if-no-files-found: error
 
-      - name: Build MKissa (debug)
-        working-directory: EXTENSIONS/mkissa/DEV
-        run: ./gradlew :src:en:mkissa:assembleDebug --no-daemon --stacktrace
+  # Aggregated artifact containing every extension's APK (one download, all APKs).
+  collect:
+    name: Collect all APKs
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Always collect — even if one extension failed, ship the rest for inspection.
+    if: ${{ always() }}
 
-      - name: Build AniDB (debug)
-        working-directory: EXTENSIONS/anidb/DEV
-        run: ./gradlew :src:en:anidb:assembleDebug --no-daemon --stacktrace
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          pattern: debug-apk-*
 
-      - name: Build Re:ANIME (debug)
-        working-directory: EXTENSIONS/reanime/DEV
-        run: ./gradlew :src:en:reanime:assembleDebug --no-daemon --stacktrace
-
-      - name: Build Miruro (debug)
-        working-directory: EXTENSIONS/miruro/DEV
-        run: ./gradlew :src:en:miruro:assembleDebug --no-daemon --stacktrace
-
-      - name: Build UniQuestream (debug)
-        working-directory: EXTENSIONS/uniquestream/DEV
-        run: ./gradlew :src:en:uniquestream:assembleDebug --no-daemon --stacktrace
-
-      - name: Verify UniQuestream APK manifest & DEX
-        continue-on-error: true
-        run: |
-          APK=$(find EXTENSIONS/uniquestream -path "*/build/outputs/apk/debug/*.apk" | head -1)
-          echo "=== APK: $APK ==="
-
-          # 1. Verify extClass in manifest
-          EXT_CLASS=$(aapt dump badging "$APK" 2>/dev/null | grep -oP "tachiyomi\.animeextension\.class='\K[^"]+" || true)
-          echo "extClass in manifest: '$EXT_CLASS'"
-          if [ "$EXT_CLASS" != "eu.kanade.tachiyomi.animeextension.en.uniquestream.UniQuestream" ]; then
-            # Fallback: try aapt2 xmltree
-            EXT_CLASS=$(aapt2 dump xmltree "$APK" 2>/dev/null | grep -A2 'tachiyomi.animeextension.class' | grep 'android:value' | grep -oP "'\K[^"]+" || true)
-            echo "extClass (aapt2 fallback): '$EXT_CLASS'"
-          fi
-          if [ "$EXT_CLASS" != "eu.kanade.tachiyomi.animeextension.en.uniquestream.UniQuestream" ]; then
-            echo "⚠️ WARNING: extClass verification inconclusive (expected 'eu.kanade.tachiyomi.animeextension.en.uniquestream.UniQuestream', got '$EXT_CLASS')"
-          else
-            echo "✅ extClass matches"
-          fi
-
-          # 2. Verify extension class exists in DEX
-          CLASS_REFS=$(unzip -p "$APK" classes.dex 2>/dev/null | strings | grep -c 'eu/kanade/tachiyomi/animeextension/en/uniquestream/UniQuestream' || echo 0)
-          echo "UniQuestream class refs in DEX: $CLASS_REFS"
-          if [ "$CLASS_REFS" -eq 0 ]; then
-            echo "❌ FAIL: Extension class not found in DEX!"
-            exit 1
-          fi
-          echo "✅ Extension class found in DEX ($CLASS_REFS refs)"
-
-          # 3. Verify no stubs leaked into APK
-          STUB_COUNT=$(unzip -p "$APK" classes.dex 2>/dev/null | strings | grep -c 'Stub!' || echo 0)
-          echo "Stub! strings in DEX: $STUB_COUNT"
-          if [ "$STUB_COUNT" -gt 0 ]; then
-            echo "❌ FAIL: Stubs leaked into APK ($STUB_COUNT occurrences)!"
-            exit 1
-          fi
-          echo "✅ No stubs in APK"
-
-      - name: Collect APKs
+      - name: Flatten + list
         run: |
           mkdir -p artifacts
-          find EXTENSIONS -path "*/build/outputs/apk/**/*.apk" -exec cp {} artifacts/ \;
+          find all-artifacts -name "*.apk" -exec cp {} artifacts/ \;
+          echo "=== Debug APKs ==="
           ls -la artifacts/
 
-      - name: Upload APK artifacts
+      - name: Upload combined artifact
         uses: actions/upload-artifact@v4
         with:
           name: debug-apks

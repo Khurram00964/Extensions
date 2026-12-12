@@ -1,15 +1,15 @@
 /**
  * Site configuration — shared constants for the download webpage.
- * Served at https://testplay-byte.github.io/EXTENSIONS/ (GitHub Pages project site).
+ * Served at https://khurram00964.github.io/Extensions/ (GitHub Pages project site).
  */
 
 // The GitHub repo (owner/name) — used for release/download URLs.
-export const GITHUB_REPO = "testplay-byte/EXTENSIONS";
+export const GITHUB_REPO = "Khurram00964/Extensions";
 
 // Base path matches next.config.ts `basePath`. Prepend to raw asset URLs
 // (e.g. <img src={`${BASE_PATH}/icon.png`} />). next/image & next/link handle
 // basePath automatically — this is only for raw <img>/<a> tags.
-export const BASE_PATH = "/EXTENSIONS";
+export const BASE_PATH = "/Extensions";
 
 // The GitHub Releases base URL. APKs are attached to releases as assets.
 // "latest/download/<filename>" always serves the most recent release's asset.
@@ -44,13 +44,13 @@ export const EXTENSIONS: ExtensionMeta[] = [
     id: "anikoto",
     name: "AniKoto 180",
     tagline:
-      "Anime streaming extension for anikototv.to — 4 video servers + Kiwi-Stream, smart search, episode metadata, fork compatibility.",
-    // ★ v16.13 = first dist-repo release after v16.12 (Confused-Creature-180 dist
-    // numbering; carries ALL fixes from internal test builds 16.13–16.16 — the
-    // dist release number is independent of test-build numbers, session-58 precedent).
-    version: "v16.13",
-    build: 13,
-    date: "October 7, 2026",
+      "Anime streaming extension for anikototv.to — 4+ video servers, true multi-audio tracks, concurrent episode downloads, self-healing CDN pipeline, smart search.",
+    // ★ v16.17 (session 65): multi-audio (HLS audio renditions + kind="audio" tracks →
+    // Video.audioTracks), per-episode proxy registry (concurrent downloads), self-healing
+    // segment URLs, ladder merge across CDN candidates, AJAX retries.
+    version: "v16.17",
+    build: 17,
+    date: "December 12, 2026",
     status: "stable",
     // ★ s62: the Release workflow publishes only the signed RELEASE APK for AniKoto
     // (debug APKs exist only for WIP extensions) — advertising "debug" produced a 404 link.
@@ -59,7 +59,7 @@ export const EXTENSIONS: ExtensionMeta[] = [
     letter: "AK",
     site: "anikototv.to",
     accent: "lime",
-    features: ["/watch/ URL root fix", "Instant domain switching", "Update-path fix (apk/ index)", "Smart search"],
+    features: ["True multi-audio tracks", "Concurrent downloads", "Self-healing CDN pipeline", "Smart search"],
   },
   {
     id: "animepahe",

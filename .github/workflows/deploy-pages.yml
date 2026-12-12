@@ -1,6 +1,6 @@
 # Deploy the download webpage to GitHub Pages.
 # Builds the Next.js static export (./out) and publishes it as a Pages artifact.
-# The site is served at https://testplay-byte.github.io/EXTENSIONS/
+# The site is served at https://khurram00964.github.io/Extensions/
 #
 # Triggers:
 #   - On push to main (when src/, public/, next.config.ts, or this workflow change)
@@ -73,7 +73,7 @@ jobs:
           mkdir -p out/downloads
           echo "Querying latest release assets…"
           ASSETS=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-            "https://api.github.com/repos/testplay-byte/EXTENSIONS/releases/latest" \
+            "https://api.github.com/repos/Khurram00964/Extensions/releases/latest" \
             | python3 -c "import sys,json; [print(a['browser_download_url']) for a in json.load(sys.stdin).get('assets',[]) if a['name'].endswith('.apk')]" 2>/dev/null || true)
           if [ -z "$ASSETS" ]; then
             echo "  (no release assets found — out/downloads/ will be empty; downloads will 404 until a release exists)"

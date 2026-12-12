@@ -1,9 +1,9 @@
-# Release build — triggered by a version tag (e.g. v16.9).
-# Builds SIGNED release APKs (anikoto + animepahe) and a debug APK (mkissa, no keystore yet),
+# Release build — triggered by a version tag (e.g. v16.17).
+# Builds SIGNED release APKs (anikoto + animepahe) and debug APKs (the WIP extensions),
 # then publishes a GitHub Release with the APKs attached as downloadable assets.
 #
 # The download webpage links to these assets via:
-#   https://github.com/testplay-byte/EXTENSIONS/releases/latest/download/<apk-filename>
+#   https://github.com/Khurram00964/Extensions/releases/latest/download/<apk-filename>
 #
 # Required secrets (configure in repo Settings → Secrets and variables → Actions):
 #   ANIKOTO_KEYSTORE_BASE64    — base64-encoded anikoto-release.jks
@@ -11,8 +11,8 @@
 #   KEYSTORE_PASSWORD          — keystore password (storePassword = keyPassword)
 #
 # To create a release:
-#   git tag v16.9
-#   git push origin v16.9
+#   git tag v16.17
+#   git push origin v16.17
 name: Release
 
 on:
@@ -158,5 +158,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh workflow run deploy-pages.yml --repo testplay-byte/EXTENSIONS --ref main \
+          gh workflow run deploy-pages.yml --repo Khurram00964/Extensions --ref main \
             && echo "✓ deploy-pages triggered"

@@ -12,9 +12,9 @@ Three Aniyomi anime-streaming extensions (AniKoto 180, AnimePahe 180, MKissa 180
 against **ext-lib v16**, plus a Next.js download webpage deployed to GitHub Pages. APKs are
 built and signed by GitHub Actions and published as GitHub Releases.
 
-- **Repo**: https://github.com/testplay-byte/EXTENSIONS
-- **Download page**: https://testplay-byte.github.io/EXTENSIONS/
-- **Releases**: https://github.com/testplay-byte/EXTENSIONS/releases/latest
+- **Repo**: https://github.com/Khurram00964/Extensions
+- **Download page**: https://khurram00964.github.io/Extensions/
+- **Releases**: https://github.com/Khurram00964/Extensions/releases/latest
 
 ## 2. Read these in order (priority)
 
@@ -30,7 +30,7 @@ built and signed by GitHub Actions and published as GitHub Releases.
 
 | Extension | Status | Version | Keystore |
 |---|---|---|---|
-| AniKoto 180 | ✅ Stable | v16.14 (build 14) | `anikoto-release.jks` (alias `anikoto`) |
+| AniKoto 180 | ✅ Stable | v16.17 (build 17) | `anikoto-release.jks` (alias `anikoto`) |
 | AnimePahe 180 | ✅ Stable | v16.10 (build 10) | `animepahe-release.jks` (alias `animepahe`) |
 | MKissa 180 | 🚧 In progress (3/6 servers) | v16.17 (build 17) | ⚠️ none yet (debug only) |
 
@@ -38,7 +38,7 @@ built and signed by GitHub Actions and published as GitHub Releases.
 
 **No local Android SDK.** Builds run in CI.
 
-- **Push to `main`** → `.github/workflows/build.yml` builds debug APKs for all extensions.
+- **Push to `main`** → `.github/workflows/build.yml` builds debug APKs for all extensions (parallel matrix).
 - **Tag push** (`v16.x`) → `.github/workflows/release.yml` builds signed release APKs and
   publishes a GitHub Release with the APKs attached.
 
@@ -71,14 +71,14 @@ local builds. Keystores are **never committed** (`.gitignore`'d).
 `.github/workflows/deploy-pages.yml`. Download buttons link to GitHub Release asset URLs:
 
 ```
-https://github.com/testplay-byte/EXTENSIONS/releases/latest/download/<apk-filename>
+https://github.com/Khurram00964/Extensions/releases/latest/download/<apk-filename>
 ```
 
 Design system: dark neon glass-morphism — see `DESIGN_REFERENCE.md`.
 
 ## 7. Working on this repo (checklist for a new session)
 
-- [ ] Clone: `git clone https://github.com/testplay-byte/EXTENSIONS.git`
+- [ ] Clone: `git clone https://github.com/Khurram00964/Extensions.git`
 - [ ] Read the files in §2 above
 - [ ] For webpage work: `bun install && bun run dev`
 - [ ] For extension work: edit Kotlin in `EXTENSIONS/<name>/DEV/src/en/<name>/`
@@ -87,4 +87,4 @@ Design system: dark neon glass-morphism — see `DESIGN_REFERENCE.md`.
 
 ## 8. Timezone
 
-America/Los_Angeles — interpret relative dates/times in this timezone.
+Asia/Karachi — interpret relative dates/times in this timezone.

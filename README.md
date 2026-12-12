@@ -2,7 +2,7 @@
 
 > Aniyomi / Animiru anime streaming extension APKs — built, signed, and distributed via GitHub Actions + GitHub Releases. Download page hosted on GitHub Pages.
 
-[**🌐 Download Page**](https://testplay-byte.github.io/EXTENSIONS/) · [**📦 Latest Releases**](https://github.com/testplay-byte/EXTENSIONS/releases/latest)
+[**🌐 Download Page**](https://khurram00964.github.io/Extensions/) · [**📦 Latest Releases**](https://github.com/Khurram00964/Extensions/releases/latest)
 
 ---
 
@@ -10,14 +10,14 @@
 
 | Extension | Site | Status | Version |
 |---|---|---|---|
-| **AniKoto 180** | anikototv.to | ✅ Stable | v16.14 (build 14) |
+| **AniKoto 180** | anikototv.to | ✅ Stable | v16.17 (build 17) |
 | **AnimePahe 180** | animepahe.pw | ✅ Stable | v16.10 (build 10) |
 | **MKissa 180** | mkissa.to | 🚧 In progress | v16.17 (build 17) |
 | **AniDB 180** | anidb.app | 🚧 In progress | v16.1 (build 1) |
 | **Re:ANIME 180** | reanime.to | 🚧 In progress | v16.1 (build 1) |
 
 Each extension is an Aniyomi anime source built against **ext-lib v16**. Install the APK from
-Aniyomi's extension manager, or download it directly from the [releases page](https://github.com/testplay-byte/EXTENSIONS/releases/latest).
+Aniyomi's extension manager, or download it directly from the [releases page](https://github.com/Khurram00964/Extensions/releases/latest).
 
 ---
 

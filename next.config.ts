@@ -1,12 +1,13 @@
 import type { NextConfig } from "next";
 
-// GitHub Pages serves this site at https://testplay-byte.github.io/EXTENSIONS/
-// → basePath must be "/EXTENSIONS" so static assets (_next/*) resolve correctly.
+// GitHub Pages serves this site at https://khurram00964.github.io/Extensions/
+// → basePath must be "/Extensions" (EXACTLY the repo name — Pages paths are
+// case-sensitive) so static assets (_next/*) resolve correctly.
 // Static export (output: "export") produces a fully static site in ./out/.
 const nextConfig: NextConfig = {
   output: "export",
-  basePath: "/EXTENSIONS",
-  assetPrefix: "/EXTENSIONS/",
+  basePath: "/Extensions",
+  assetPrefix: "/Extensions/",
   images: {
     unoptimized: true, // required for static export
   },
