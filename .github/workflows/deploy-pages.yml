@@ -102,6 +102,21 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      # ★ session 67: self-heal the Pages site. The deploy step 404s ("Ensure GitHub
+      # Pages has been enabled") while Settings → Pages has no Source configured —
+      # every Deploy Pages run since the account migration failed on exactly this.
+      # Creating the site (build_type=workflow) via the workflow's own GITHUB_TOKEN
+      # (pages:write is granted above) fixes it once and is a no-op afterwards.
+      - name: Ensure Pages site is enabled (Source = GitHub Actions)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "Current Pages state:"
+          gh api "/repos/${{ github.repository }}/pages" || true
+          echo "Creating Pages site (build_type=workflow) if missing…"
+          gh api --method POST "/repos/${{ github.repository }}/pages" -f build_type=workflow \
+            || echo "  (create returned non-zero — site already enabled or pending; continuing)"
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
