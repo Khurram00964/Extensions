@@ -118,7 +118,21 @@ android {
         //     (1088 → 1080p) + height extracted from NAME when RESOLUTION is missing.
         // ★ v16.17 (code 17) supersedes the 16.14–16.16 test builds (codes 14–16) — devices
         //   on ANY of them get the in-app update.
-        val extVersionCode = 17
+        // ★ session 66 / v16.18 (RELEASE): REGRESSION FIX — "hoster list is empty, no
+        //     available videos" (video playback completely broken in v16.17).
+        //     Root cause: the session-65 rewrite of the data-id regex used a Kotlin raw
+        //     string with FOUR trailing quotes — Kotlin parses the 4th quote as CONTENT,
+        //     so the compiled pattern demanded a DOUBLE closing quote that never occurs in
+        //     the player iframe HTML. The data-id could never be extracted → every server
+        //     task failed → empty hoster list on EVERY episode. The same four-quotes trap
+        //     also broke 6 more quote-ending regexes (quality NAME, audio-rendition
+        //     URI/NAME/LANGUAGE, proxy #EXT-X-MAP URI, proxy quality NAME). All 7 are now
+        //     plain escaped strings, immune to the trap.
+        //     Verified live (local harness, real extension code against the live site):
+        //     v16.17 = 0/10 streams resolved; v16.18 = 10/10 streams resolved with full
+        //     quality ladders (1080p/720p/360p), subtitles, and proxy segment serving OK.
+        //     No other behavior changes — catalog/details/covers/episodes code is untouched.
+        val extVersionCode = 18
         val extVersionId = 11    // ★ STABLE — do NOT bump with versionCode. See EXTENSIONS/anikoto/MEMORY/sites/getsources-migration-and-id-analysis.md §2.
                                   // The source id = MD5("anikoto 180/en/$extVersionId"). Bumping this orphans saved anime.
                                   // Only change if the site's URL structure breaks (domain change).

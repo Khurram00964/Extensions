@@ -746,7 +746,12 @@ class AnikotoExtractors(
                 if (nextLine.isNotEmpty() && !nextLine.startsWith("#")) {
                     val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     val resStr = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)?.groupValues?.get(2) ?: ""
-                    val name = Regex("""NAME="([^"]+)"""").find(line)?.groupValues?.get(1)
+                    // ★ session 66 FIX: was a raw string with FOUR trailing quotes — Kotlin
+                    // parsed the 4th quote as CONTENT, so the compiled regex carried a trailing
+                    // literal `"` (`NAME="([^"]+)""`) and could never match `NAME="1080p"`.
+                    // All quote-ending regexes now use plain escaped strings — immune to the
+                    // raw-string quote-count trap.
+                    val name = Regex("NAME=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
                     // ★ session 65: snap RESOLUTION to the standard ladder (1088 → 1080).
                     val resolution = snapQualityHeight(resStr.toIntOrNull() ?: 0)
                     // ★ session 56: RESOLUTION is the ground truth — megaplay's playlist ships
@@ -787,10 +792,10 @@ class AnikotoExtractors(
         for (raw in text.lines()) {
             val line = raw.trim()
             if (!line.startsWith("#EXT-X-MEDIA:") || !line.contains("TYPE=AUDIO", ignoreCase = true)) continue
-            val uri = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1) ?: continue
+            val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1) ?: continue
             if (uri.isBlank()) continue // no URI → audio is muxed into the variants' TS
-            val name = Regex("""NAME="([^"]+)"""").find(line)?.groupValues?.get(1) ?: ""
-            val language = Regex("""LANGUAGE="([^"]+)"""").find(line)?.groupValues?.get(1) ?: ""
+            val name = Regex("NAME=\"([^\"]+)\"").find(line)?.groupValues?.get(1) ?: ""
+            val language = Regex("LANGUAGE=\"([^\"]+)\"").find(line)?.groupValues?.get(1) ?: ""
             val label = when {
                 name.isNotBlank() -> name
                 language.isNotBlank() -> language
@@ -946,10 +951,15 @@ class AnikotoExtractors(
         // Also: no Accept-Language header (the reference project sends minimal headers;
         // extra headers can trigger WAF rules).
         private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        // ★ session 65: accept QUOTED + ALPHANUMERIC data-ids (Anichi reference parity —
-        // `data-id=["']([^"']+)["']`). The old numeric-only `\d+` regex silently killed every
-        // server the day the site moves to base64-style ids.
-        private val DATA_ID_REGEX: Pattern = Pattern.compile("""data-id=["']([^"']+)["']"""")
+        // ★ session 66 FIX: accept QUOTED + ALPHANUMERIC data-ids (Anichi reference parity —
+        // future-proof against base64-style ids) — but written as a plain ESCAPED string.
+        // The session-65 rewrite used a raw string with FOUR trailing quotes; Kotlin parses
+        // the 4th quote as CONTENT, so the compiled regex was `data-id=["']([^"']+)["']"`
+        // with a trailing literal `"` — demanding a DOUBLE closing quote that never occurs
+        // in the iframe HTML. Result: data-id never extracted → every server task failed →
+        // "hoster list is empty, no available videos" (0/10 streams resolved in the local
+        // harness). Escaped-string form is immune to the raw-string quote-count trap.
+        private val DATA_ID_REGEX: Pattern = Pattern.compile("data-id=[\"']([^\"']+)[\"']")
         private val HOST_REGEX: Pattern = Pattern.compile("https?://([^/]+)")
 
         // ★ session 63: MegaPlay CDN token (yuzono parity) — secret + path signature.

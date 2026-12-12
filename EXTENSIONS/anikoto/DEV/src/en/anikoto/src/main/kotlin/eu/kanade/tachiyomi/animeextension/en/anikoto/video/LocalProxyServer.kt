@@ -598,7 +598,9 @@ class LocalProxyServer(
             for (line in lines) {
                 when {
                     line.startsWith("#EXT-X-MAP") -> {
-                        val uri = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)
+                        // ★ session 66 FIX: escaped-string form — the raw-string version carried
+                        // a trailing literal quote (four-trailing-quotes trap) and never matched.
+                        val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
                         initUrl = uri?.let { if (it.startsWith("http")) it else base + it }
                         keep.add(line)
                     }
@@ -866,7 +868,10 @@ class LocalProxyServer(
                 val nextLine = lines.getOrNull(i + 1)?.trim() ?: ""
                 if (nextLine.isNotEmpty() && !nextLine.startsWith("#")) {
                     val resStr = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)?.groupValues?.get(2) ?: ""
-                    val name = Regex("""NAME="([^"]+)"""").find(line)?.groupValues?.get(1)
+                    // ★ session 66 FIX: escaped-string form — the raw-string version carried
+                    // a trailing literal quote (four-trailing-quotes trap) and never matched,
+                    // so NAME-based quality labels were always lost.
+                    val name = Regex("NAME=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
                     val snapped = QUALITY_LADDER.minByOrNull { kotlin.math.abs(it - (resStr.toIntOrNull() ?: 0)) }
                     val resolution = snapped ?: 0
                     val nameHeight = name?.let { Regex("(\\d{3,4})").find(it)?.groupValues?.get(1)?.toIntOrNull() }
