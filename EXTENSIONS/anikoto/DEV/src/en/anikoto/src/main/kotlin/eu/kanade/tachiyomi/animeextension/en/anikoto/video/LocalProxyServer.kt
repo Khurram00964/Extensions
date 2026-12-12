@@ -173,19 +173,29 @@ class LocalProxyServer(
      * the player-visible multi-audio surface (Video.audioTracks).
      * HLS renditions (m3u8) are proxied through /audio/…; direct files through /atrack/….
      * Both are same-origin and header-free from the player's point of view.
+     *
+     * ★ session 67: [playlistOnly] — HLS renditions are now BAKED into the /master/
+     * playlist (internal mpv tracks, default-selectable), so only DIRECT-FILE tracks
+     * are handed to the app as external audio. Passing playlistOnly=true returns just
+     * those (prevents each language appearing twice in the player).
      */
-    fun getAudioTracks(streamIndex: Int): List<eu.kanade.tachiyomi.animesource.model.Track> {
+    fun getAudioTracks(streamIndex: Int, playlistOnly: Boolean = false): List<eu.kanade.tachiyomi.animesource.model.Track> {
         val p = playlist ?: return emptyList()
         if (streamIndex < 0 || streamIndex >= p.streams.size) return emptyList()
         val stream = p.streams[streamIndex]
-        return stream.audioTracks.mapIndexed { i, track ->
-            val url = if (track.isPlaylist) {
-                "$baseUrl/audio/$streamIndex/$i.m3u8"
-            } else {
-                "$baseUrl/atrack/$streamIndex/$i"
+        // ★ original indices must be preserved — the /audio/ + /atrack/ routes index into
+        // stream.audioTracks, so filter AFTER pairing (i, track), never before.
+        return stream.audioTracks
+            .mapIndexed { i, track -> i to track }
+            .filter { (_, track) -> !playlistOnly || !track.isPlaylist }
+            .map { (i, track) ->
+                val url = if (track.isPlaylist) {
+                    "$baseUrl/audio/$streamIndex/$i.m3u8"
+                } else {
+                    "$baseUrl/atrack/$streamIndex/$i"
+                }
+                eu.kanade.tachiyomi.animesource.model.Track(url, track.label)
             }
-            eu.kanade.tachiyomi.animesource.model.Track(url, track.label)
-        }
     }
 
     private fun acceptLoop() {
@@ -250,6 +260,10 @@ class LocalProxyServer(
                 segments.size == 3 && segments[0] == "variant" -> {
                     serveVariantPlaylist(segments[1].toInt(), segments[2], output)
                 }
+                // ★ session 67: baked master playlist (video variant + audio renditions)
+                segments.size == 3 && segments[0] == "master" -> {
+                    serveMasterPlaylist(segments[1].toInt(), segments[2], output)
+                }
                 segments.size == 4 && segments[0] == "seg" -> {
                     serveSegment(segments[1].toInt(), segments[2], segments[3].toInt(), output)
                 }
@@ -303,6 +317,52 @@ class LocalProxyServer(
         }
         sb.append("#EXT-X-ENDLIST\n")
         AnikotoLog.d("Proxy: serving variant playlist $streamIndex/$quality — ${segs.size} segments, total=${totalDuration.toInt()}s")
+        sendText(output, "application/vnd.apple.mpegurl", sb.toString().toByteArray())
+    }
+
+    // ── ★ session 67: Master playlist — video variant + BAKED audio renditions ──
+    //
+    // The video URL for a stream with HLS audio renditions points HERE instead of the
+    // bare /variant/ media playlist. mpv then treats the languages as INTERNAL tracks:
+    //   - the DEFAULT:YES rendition (English when present, else the first) is selected
+    //     automatically on open — fixes "no language selected by default";
+    //   - every rendition shows in the track sheet with NAME + LANGUAGE;
+    //   - downloads still work: the app's ffmpeg maps `-map 0:a?` from this input,
+    //     so the renditions are muxed into the mkv.
+    private fun serveMasterPlaylist(streamIndex: Int, quality: String, output: OutputStream) {
+        val p = playlist ?: return sendError(output, 503, "No playlist")
+        if (streamIndex < 0 || streamIndex >= p.streams.size) return sendError(output, 404, "Bad stream index")
+        val stream = p.streams[streamIndex]
+        val variant = stream.variants.find { it.quality == quality }
+            ?: return sendError(output, 404, "No variant for quality=$quality")
+
+        val renditions = stream.audioTracks.filter { it.isPlaylist }
+        // English default (user expectation: "it should by default select the English
+        // language"); fall back to the first rendition when English is absent.
+        val defaultIdx = renditions.indexOfFirst {
+            it.lang.equals("eng", true) || it.label.contains("English", true)
+        }.takeIf { it >= 0 } ?: 0
+
+        val sb = StringBuilder()
+        sb.append("#EXTM3U\n")
+        sb.append("#EXT-X-VERSION:3\n")
+        renditions.forEachIndexed { i, track ->
+            val name = track.label.ifBlank { "Audio ${i + 1}" }
+            val lang = if (track.lang.isBlank() || track.lang.equals("und", true)) "und" else track.lang
+            val isDefault = if (i == defaultIdx) "YES" else "NO"
+            sb.append(
+                "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"$name\",LANGUAGE=\"$lang\"," +
+                    "DEFAULT:$isDefault,AUTOSELECT=YES,URI=\"$baseUrl/audio/$streamIndex/${stream.audioTracks.indexOf(track)}.m3u8\"\n",
+            )
+        }
+        // RESOLUTION is intentionally omitted (width is unknown; the app labels the
+        // quality itself from Video.videoTitle/resolution).
+        sb.append("#EXT-X-STREAM-INF:BANDWIDTH=${variant.bandwidth},AUDIO=\"audio\"\n")
+        sb.append("$baseUrl/variant/$streamIndex/$quality.m3u8\n")
+        AnikotoLog.d(
+            "Proxy: serving master playlist $streamIndex/$quality — 1 video variant + ${renditions.size} audio renditions " +
+                "(default=${renditions.getOrNull(defaultIdx)?.label ?: "none"})",
+        )
         sendText(output, "application/vnd.apple.mpegurl", sb.toString().toByteArray())
     }
 

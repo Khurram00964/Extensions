@@ -488,13 +488,22 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
             val statusText = metaRows["Status"] ?: ""
             val genres = bmeta?.select("div:contains(Genres) span a")?.eachText()?.joinToString(", ") ?: ""
             val malScore = metaRows["MAL"] ?: ""
-            val duration = metaRows["Duration"] ?: ""
+            // ★ session 67: the site writes "24m min" — strip the redundant unit only when
+            // what remains still carries one ("24m min" → "24m"; "24 min" stays "24 min").
+            val duration = metaRows["Duration"]?.trim()?.let { d ->
+                Regex("\\s*min\\s*$", RegexOption.IGNORE_CASE).find(d)?.let { m ->
+                    val stripped = d.removeRange(m.range).trim()
+                    if (stripped.endsWith("m", true)) stripped else d
+                } ?: d
+            } ?: ""
+            val episodesCount = metaRows["Episodes"] ?: ""
             val studios = bmeta?.select("div:contains(Studios) span a")?.eachText()?.joinToString(", ") ?: ""
             val rating = binfo.selectFirst("i.rating")?.text() ?: ""
             description = buildString {
                 synopsis?.let { append(it) }
                 if (malScore.isNotBlank()) append("\n\nMAL Score: $malScore")
                 if (type.isNotBlank()) append("\nType: $type")
+                if (episodesCount.isNotBlank()) append("\nEpisodes: $episodesCount")
                 if (premiered.isNotBlank()) append("\nPremiered: $premiered")
                 if (aired.isNotBlank()) append("\nAired: $aired")
                 if (duration.isNotBlank()) append("\nDuration: $duration")
@@ -845,59 +854,106 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
             AnikotoLog.e("getHosterList: no tasks to resolve — returning empty")
             return emptyList()
         }
-
-        // ── Parallel resolution ───────────────────────────────────────────
-        AnikotoLog.i("getHosterList: resolving ${tasks.size} servers in parallel...")
         for (task in tasks) {
             AnikotoLog.d("  server: ${task.label} [${task.audioType}] source=${task.source} token=${AnikotoLog.trunc(task.token, 40)}")
         }
-        val resolvedStreams = coroutineScope {
-            tasks.map { task ->
-                async { resolveStreamForTask(task, meta.slug) }
-            }.awaitAll()
-        }.filterNotNull()
 
-        AnikotoLog.i("getHosterList: resolved ${resolvedStreams.size}/${tasks.size} streams")
+        // ── ★ session 67: TWO-PHASE RESOLUTION (token→iframe grouping) ─────────
+        // Live evidence (2026-12-12 local harness, Dorohedoro S2 ep-1): the site lists
+        // 10 server entries (SUB/DUB × HD-1/HD-2/Vidstream-1/Vidstream-2/VidPlay) that
+        // collapse to just TWO unique player pages (sub data-id 174612, dub 174629) —
+        // every server entry of one audio type serves the SAME stream through a
+        // different player URL. v16.18 resolved all 10 in parallel and then deduped the
+        // identical ladders away, which (a) hid every server name except the first of
+        // each group (user report: "vidstream-1 / vidstream-2 don't show") and (b) paid
+        // the FULL extraction cost (iframe + getSources×endpoints + master + variants)
+        // ten times — the "resolving video sources takes very long" report.
+        //
+        // Phase 1: resolve every task token → player iframe URL (one cheap GET each).
+        // Phase 2: group tasks whose player URLs identify the SAME stream (same host +
+        //          path after stripping the ?s= CDN selector, the #fragment and the
+        //          /videojs page-skin prefix — live-verified to imply the same data-id).
+        // Phase 3: extract ONE representative per group (member fallback on failure,
+        //          the user's preferred server's iframe wins the representative slot).
+        // Phase 4: relabel the resolved stream for EVERY member's server name — the
+        //          full server list stays visible (the user picks the name; the stream
+        //          behind it is identical by construction).
+        data class GroupedTask(val task: HosterTask, val iframeUrl: String)
+
+        val iframeResults: List<Pair<HosterTask, String?>> = coroutineScope {
+            tasks.map { task ->
+                async { task to resolveIframeForTask(task, meta.slug) }
+            }.awaitAll()
+        }
+
+        // Phase 2: group by stream identity.
+        val groups = LinkedHashMap<String, MutableList<GroupedTask>>()
+        for ((task, iframe) in iframeResults) {
+            if (iframe == null) continue // token resolution failed for this entry
+            val key = streamGroupKey(task, iframe)
+            groups.getOrPut(key) { mutableListOf() }.add(GroupedTask(task, iframe))
+        }
+        if (groups.isEmpty()) {
+            AnikotoLog.e("getHosterList: all token resolutions failed — returning empty")
+            return emptyList()
+        }
+        AnikotoLog.i(
+            "getHosterList: ${tasks.size} server entries → ${groups.size} unique streams " +
+                "(${groups.entries.joinToString { "${it.value.size}×${it.key.takeLast(30)}" }})",
+        )
+
+        // Phase 3: one extraction per group (parallel across groups).
+        val resolvedByGroup: Map<String, AudioStream?> = coroutineScope {
+            groups.entries.map { (key, members) ->
+                async {
+                    // Preferred-server member's iframe first (its ?s= CDN choice is the
+                    // one the user's preferred server plays through); else the first.
+                    val pref = preferredServer
+                    val ordered = if (pref != "auto") {
+                        members.sortedByDescending { it.task.label.contains(pref, ignoreCase = true) }
+                    } else {
+                        members
+                    }
+                    var stream: eu.kanade.tachiyomi.animeextension.en.anikoto.video.AudioStream? = null
+                    for (member in ordered) {
+                        stream = resolveStreamForIframe(member.task, member.iframeUrl)
+                        if (stream != null) break
+                        AnikotoLog.w("getHosterList: representative for ${key.takeLast(30)} failed — trying next member's iframe (${member.task.label})")
+                    }
+                    key to stream
+                }
+            }.awaitAll()
+        }.toMap()
+
+        // Phase 4: relabel each group's stream for every member server name.
+        val resolvedStreams = mutableListOf<eu.kanade.tachiyomi.animeextension.en.anikoto.video.AudioStream>()
+        for ((key, members) in groups) {
+            val stream = resolvedByGroup[key] ?: continue
+            if (members.size == 1) {
+                resolvedStreams += stream
+                continue
+            }
+            for (member in members) {
+                val serverName = member.task.label.substringAfter(" - ", stream.hosterName)
+                val audioLabel = member.task.label.substringBefore(" - ", stream.audioLabel)
+                resolvedStreams += stream.copy(hosterName = serverName, audioLabel = audioLabel)
+            }
+        }
+
+        AnikotoLog.i("getHosterList: resolved ${resolvedStreams.size} named streams (from ${groups.size} extractions)")
         if (resolvedStreams.isEmpty()) {
             AnikotoLog.e("getHosterList: all streams failed — returning empty")
             return emptyList()
         }
         for (stream in resolvedStreams) {
-            AnikotoLog.i("  resolved: ${stream.hosterName} [${stream.audioLabel}] — ${stream.variants.size} variants, ${stream.subtitles.size} subs")
+            AnikotoLog.i("  resolved: ${stream.hosterName} [${stream.audioLabel}] — ${stream.variants.size} variants, ${stream.subtitles.size} subs, ${stream.audioTracks.size} audio tracks")
         }
 
-        // ── ★ session 60: dedup identical resolved streams ─────────────────
-        // The site now exposes several server entries (Vidstream-2, Vidstream-1beta, HD-2)
-        // that resolve to the SAME player iframe + data-id (verified live 2026-09-17 on
-        // Exiled Heavy Knight ep-12) → identical variant/segment URLs. Serving 3 identical
-        // hosters wastes resolution time and clutters the server picker. When duplicates
-        // disagree on label, keep the one matching the user's preferred server.
-        // ★ session 65: the dedup key now includes the FULL quality ladder — the old
-        // first-segment-only key collapsed servers that shared one segment URL but carried
-        // DIFFERENT ladders (a rich CDN and a thin mirror behind the same data-id), which
-        // could permanently hide qualities when the thin copy won the dedup.
-        val dedupedStreams = run {
-            fun dedupKey(s: AudioStream): String =
-                s.audioLabel + "|" + s.variants.joinToString(",") { it.quality } + "|" +
-                    (s.variants.firstOrNull()?.segments?.firstOrNull()?.url ?: "")
-            val byKey = linkedMapOf<String, AudioStream>()
-            for (stream in resolvedStreams) {
-                val key = dedupKey(stream)
-                val existing = byKey[key]
-                if (existing == null) {
-                    byKey[key] = stream
-                    continue
-                }
-                val pref = preferredServer
-                val existingPref = pref != "auto" && existing.hosterName.contains(pref, ignoreCase = true)
-                val newPref = pref != "auto" && stream.hosterName.contains(pref, ignoreCase = true)
-                if (newPref && !existingPref) byKey[key] = stream
-            }
-            byKey.values.toList()
-        }
-        if (dedupedStreams.size < resolvedStreams.size) {
-            AnikotoLog.i("getHosterList: deduped ${resolvedStreams.size} → ${dedupedStreams.size} identical streams (same file behind multiple server names)")
-        }
+        // ★ session 67: the old cross-name ladder dedup was REMOVED — it collapsed the
+        // Vidstream-1/Vidstream-2/HD-1 entries (identical stream behind several names)
+        // and hid them from the server picker. Identity is now handled by the Phase-2
+        // grouping above; same-name exact duplicates cannot occur (one copy per task,
+        // task names are unique per audio type).
 
         // ── Proxy setup ───────────────────────────────────────────────────
         // ★ session 29: desktop Chrome UA + no Accept-Language (matches reference project).
@@ -908,7 +964,7 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
             .set("Accept", "*/*")
             .build()
         val server = LocalProxyServer(proxyFetchClient, segHeaders, webViewFetcher)
-        server.setPlaylist(Playlist(dedupedStreams))
+        server.setPlaylist(Playlist(resolvedStreams))
         server.prefetchCount = prefetchBuffer.toIntOrNull()?.coerceIn(10, 100) ?: 10
         val proxyBaseUrl = server.start()
         AnikotoLog.i("getHosterList: proxy started at $proxyBaseUrl (prefetch=${server.prefetchCount}%)")
@@ -943,25 +999,45 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         // retains the old audio PID → different PIDs in new quality → no audio.
         // Verified against the v16.4 reference APK (uses initialized=false, no mpvArgs).
         val allVideos = mutableMapOf<String, MutableList<Video>>()
-        for ((streamIndex, stream) in dedupedStreams.withIndex()) {
+        for ((streamIndex, stream) in resolvedStreams.withIndex()) {
             val subtitleTracks = server.getSubtitleTracks(streamIndex)
-            // ★ session 65: TRUE MULTI-AUDIO — HLS audio renditions (#EXT-X-MEDIA TYPE=AUDIO)
-            // and player-reported audio tracks (kind="audio") are surfaced to the app as
-            // Video.audioTracks, so the user can switch audio INSIDE one playing video
-            // (Anichi-reference mechanism). The SUB/DUB/HSUB separate entries stay as they
-            // were (site-level audio versions); this adds the in-stream language tracks.
-            val audioTracks = server.getAudioTracks(streamIndex)
-            if (audioTracks.isNotEmpty()) {
-                AnikotoLog.i("  audioTracks for ${stream.hosterName} [${stream.audioLabel}]: ${audioTracks.joinToString { it.lang }}")
+            // ★ session 67: DEFAULT-AUDIO FIX — when a stream has HLS audio renditions
+            // (#EXT-X-MEDIA TYPE=AUDIO, i.e. isPlaylist tracks), the video URL now points
+            // at a BAKED MASTER PLAYLIST (/master/…m3u8) that muxes the chosen video
+            // variant plus every audio rendition (DEFAULT=YES on English when present,
+            // else the first). mpv therefore sees the languages as INTERNAL tracks and
+            // auto-selects the default one on open — no dependence on the app's
+            // external-track timing.
+            // v16.18 instead handed the renditions to the app as Video.audioTracks, and
+            // the app added them to mpv via `audio-add <url> auto <title>` — "auto" tracks
+            // are NOT selected by mpv, and the app's default-selection pass
+            // (onFinishLoadingTracks) races the async external-track registration; when
+            // it runs first, aid is never set → "no language selected by default" (user
+            // report on the dub entry). Downloads keep working: the app's ffmpeg download
+            // maps `-map 0:a?`, which picks the renditions up from the master directly.
+            // DIRECT-FILE audio tracks (isPlaylist=false — player kind="audio") cannot be
+            // inlined into an HLS master, so those stay external (Video.audioTracks).
+            val hasRenditions = stream.audioTracks.any { it.isPlaylist }
+            val externalAudioTracks = server.getAudioTracks(streamIndex, playlistOnly = true)
+            if (stream.audioTracks.isNotEmpty()) {
+                AnikotoLog.i(
+                    "  audio for ${stream.hosterName} [${stream.audioLabel}]: " +
+                        "${stream.audioTracks.count { it.isPlaylist }} rendition(s) baked into /master/ + " +
+                        "${externalAudioTracks.size} external file track(s)",
+                )
             }
             for (variant in stream.variants) {
-                val videoUrl = "$proxyBaseUrl/variant/$streamIndex/${variant.quality}.m3u8"
+                val videoUrl = if (hasRenditions) {
+                    "$proxyBaseUrl/master/$streamIndex/${variant.quality}.m3u8"
+                } else {
+                    "$proxyBaseUrl/variant/$streamIndex/${variant.quality}.m3u8"
+                }
                 val title = "${stream.audioLabel} - ${variant.quality}"
                 val resolution = variant.resolution.takeIf { it > 0 }
                 AnikotoLog.d("  Video: ${stream.hosterName} - $title -> $videoUrl")
                 val video = Video(
                     videoUrl, title, resolution, null, null, false,
-                    subtitleTracks, audioTracks, emptyList(),
+                    subtitleTracks, externalAudioTracks, emptyList(),
                     emptyList(), // ★ no mpvArgs — reference doesn't use them
                     emptyList(), emptyList(), "",
                     false, // ★ initialized=false — forces resolveVideo on each switch
@@ -997,40 +1073,76 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         return sortedHosters
     }
 
-    private suspend fun resolveStreamForTask(task: HosterTask, slug: String): AudioStream? {
-        AnikotoLog.i("resolveStreamForTask: START ${task.label} [${task.audioType}]")
+    /**
+     * ★ session 67: Phase 1 of the two-phase resolution — resolve a task's token to its
+     * player iframe URL (cheap: a single GET for primary tasks; free for mapper tasks).
+     * Returns null when the token cannot be resolved (the task is then dropped).
+     */
+    private suspend fun resolveIframeForTask(task: HosterTask, slug: String): String? {
         return try {
-            // Step 1: resolve the server link → iframe URL.
             // ★ session 63 (v16.16): MAPPER tasks carry the embed URL DIRECTLY (the mapper
             // API returns full player URLs — verified live 2026-10-07 + the yuzono
             // reference treats mapper links the same way). The old code fed them through
             // /ajax/server?get= as if they were site link-ids, which can never resolve —
             // the mapper path was structurally broken regardless of what the API returned.
-            val iframeUrl = if (task.source == "mapper") {
+            if (task.source == "mapper") {
                 task.token.takeIf { it.startsWith("http") } ?: run {
-                    AnikotoLog.e("resolveStreamForTask: ${task.label} — mapper token is not a URL: ${AnikotoLog.trunc(task.token, 60)}")
+                    AnikotoLog.e("resolveIframeForTask: ${task.label} — mapper token is not a URL: ${AnikotoLog.trunc(task.token, 60)}")
                     return null
                 }
             } else {
                 val encToken = URLEncoder.encode(task.token, "UTF-8")
-                AnikotoLog.d("resolveStreamForTask: GET $baseUrl/ajax/server?get=${AnikotoLog.trunc(encToken, 50)}")
+                AnikotoLog.d("resolveIframeForTask: GET $baseUrl/ajax/server?get=${AnikotoLog.trunc(encToken, 50)}")
                 // ★ session 65: RETRY — a single transient failure dropped the whole server.
                 val resolveResp = fetchWithRetry(
                     GET("$baseUrl/ajax/server?get=$encToken", xhrHeaders("$baseUrl/watch/$slug/ep-1")),
                 )
                 val resolveJson = json.decodeFromString<ServerResponse>(resolveResp.body.string())
                 if (resolveJson.status != 200) {
-                    AnikotoLog.e("resolveStreamForTask: ${task.label} — resolve status=${resolveJson.status}")
+                    AnikotoLog.e("resolveIframeForTask: ${task.label} — resolve status=${resolveJson.status}")
                     return null
                 }
                 resolveJson.result?.url?.takeIf { it.isNotEmpty() } ?: run {
-                    AnikotoLog.e("resolveStreamForTask: ${task.label} — no iframe URL in response")
+                    AnikotoLog.e("resolveIframeForTask: ${task.label} — no iframe URL in response")
                     return null
                 }
             }
-            AnikotoLog.d("resolveStreamForTask: ${task.label} -> iframe=${AnikotoLog.trunc(iframeUrl, 80)}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AnikotoLog.e("resolveIframeForTask: ${task.label} — CRASHED", e)
+            null
+        }
+    }
 
-            // Step 2: dispatch by player host
+    /**
+     * ★ session 67: Phase-2 group key — do two task iframes identify the SAME stream?
+     *
+     * PRIMARY tasks: strip the `?s=` CDN selector (bcdn/tcdn only pick the CDN host —
+     * live-verified 2026-12-12: HD-2 `?s=bcdn`, Vidstream-2 bare, HD-1 `?s=tcdn`,
+     * Vidstream-1 `/videojs/`-skinned all carry data-id 174612 for the same episode),
+     * the `#fragment`, and the `/videojs` page-skin prefix → host + canonical path.
+     * MAPPER tasks: the FULL URL including fragment (the #fragment of a Kiwi iframe
+     * IS the encoded stream — stripping it would wrongly merge different streams), so
+     * each mapper entry stays its own group unless identical.
+     */
+    private fun streamGroupKey(task: HosterTask, iframeUrl: String): String {
+        if (task.source == "mapper") return "mapper|$iframeUrl"
+        val host = iframeUrl.substringAfter("//", iframeUrl).substringBefore("/").lowercase()
+        var path = iframeUrl.substringAfter("//").substringBefore("?").substringBefore("#")
+        // strip the player-skin prefix (…/videojs/stream/… ≡ …/stream/…)
+        path = path.removePrefix("/videojs")
+        return "primary|$host|$path"
+    }
+
+    /**
+     * ★ session 67: Phase 3 — full extraction for one already-resolved iframe
+     * (the token→iframe step now lives in [resolveIframeForTask]).
+     */
+    private suspend fun resolveStreamForIframe(task: HosterTask, iframeUrl: String): AudioStream? {
+        AnikotoLog.i("resolveStreamForIframe: START ${task.label} [${task.audioType}] iframe=${AnikotoLog.trunc(iframeUrl, 80)}")
+        return try {
+            // Dispatch by player host
             // ★ vidwish.live (VidCloud-1) also routes to resolveVidTube (session 26).
             //   resolveVidTube tries getSourcesNew first, then getSources (which may return
             //   the megaplay "enc" AES blob — decrypted by MegaPlayDecrypt, session 52).
@@ -1049,30 +1161,30 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
                 // ★ session 63 review m2: mapper entries whose URL IS the master m3u8
                 // (no player page, no data-id) — parse directly (yuzono parity).
                 iframeUrl.contains(".m3u8") -> {
-                    AnikotoLog.d("resolveStreamForTask: ${task.label} -> Flow C (direct m3u8)")
+                    AnikotoLog.d("resolveStreamForIframe: ${task.label} -> Flow C (direct m3u8)")
                     extractors.resolveDirectM3u8(iframeUrl, task.audioType, hosterName, "$baseUrl/")
                 }
                 host.contains("mewcdn.online") -> {
-                    AnikotoLog.d("resolveStreamForTask: ${task.label} -> Flow B (Kiwi), host=$host")
+                    AnikotoLog.d("resolveStreamForIframe: ${task.label} -> Flow B (Kiwi), host=$host")
                     extractors.resolveKiwi(iframeUrl, task.audioType, hosterName)
                 }
                 else -> {
                     if (!host.contains("megaplay") && !host.contains("vidtube.site") && !host.contains("vidwish.live")) {
-                        AnikotoLog.w("resolveStreamForTask: ${task.label} — unknown host=$host, attempting generic Flow A")
+                        AnikotoLog.w("resolveStreamForIframe: ${task.label} — unknown host=$host, attempting generic Flow A")
                     } else {
-                        AnikotoLog.d("resolveStreamForTask: ${task.label} -> Flow A (VidTube), host=$host")
+                        AnikotoLog.d("resolveStreamForIframe: ${task.label} -> Flow A (VidTube), host=$host")
                     }
                     extractors.resolveVidTube(iframeUrl, task.audioType, hosterName)
                 }
             }
             if (result == null) {
-                AnikotoLog.e("resolveStreamForTask: ${task.label} — FAILED (returned null)")
+                AnikotoLog.e("resolveStreamForIframe: ${task.label} — FAILED (returned null)")
             }
             result
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AnikotoLog.e("resolveStreamForTask: ${task.label} — CRASHED", e)
+            AnikotoLog.e("resolveStreamForIframe: ${task.label} — CRASHED", e)
             null
         }
     }

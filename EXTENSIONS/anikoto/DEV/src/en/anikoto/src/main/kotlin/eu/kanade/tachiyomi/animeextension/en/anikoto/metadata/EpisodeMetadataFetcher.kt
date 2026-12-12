@@ -314,24 +314,37 @@ class EpisodeMetadataFetcher(
     // Provides the best episode titles (English, from MAL). No thumbnails/descriptions.
 
     private fun fetchJikanEpisodes(malId: String): Map<Int, JikanEpisode> {
-        val url = "https://api.jikan.moe/v4/anime/$malId/episodes"
-        // ★ session 60: retryOn429 — Jikan is the strictest rate-limiter of the four sources.
-        val body = fetchString(url, retryOn429 = true) ?: return emptyMap()
-        val response = try {
-            json.decodeFromString(JikanEpisodesResponse.serializer(), body)
-        } catch (e: Exception) {
-            AnikotoLog.d("EpisodeMetadataFetcher: Jikan parse failed — ${e.message}")
-            return emptyMap()
-        }
+        // ★ session 67: PAGINATED — Jikan returns 100 episodes per page and marks the
+        // response with has_more/last_visible_page. v16.18 fetched page 1 only, so long
+        // shows (One Piece = 366+ episodes on this site) only ever enriched episodes
+        // 1–100 — the "some episodes have metadata, some don't" symptom. We follow up to
+        // [MAX_JIKAN_PAGES] pages (600 episodes), rate-limit friendly: Jikan allows 3
+        // req/s, and the 429-retry in fetchString guards bursts.
         val result = mutableMapOf<Int, JikanEpisode>()
-        for (ep in response.data) {
-            val num = ep.malId ?: continue
-            result[num] = JikanEpisode(
-                title = ep.title?.takeIf { it.isNotBlank() },
-                aired = ep.aired?.takeIf { it.isNotBlank() },
-            )
+        var page = 1
+        while (page <= MAX_JIKAN_PAGES) {
+            val url = "https://api.jikan.moe/v4/anime/$malId/episodes?page=$page"
+            val body = fetchString(url, retryOn429 = true) ?: break
+            val response = try {
+                json.decodeFromString(JikanEpisodesResponse.serializer(), body)
+            } catch (e: Exception) {
+                AnikotoLog.d("EpisodeMetadataFetcher: Jikan parse failed (page $page) — ${e.message}")
+                break
+            }
+            for (ep in response.data) {
+                val num = ep.malId ?: continue
+                // ★ session 67: GENERIC-TITLE GUARD — Jikan often lists placeholder titles
+                // ("Episode 12", "Ep. 12"). Passing them through let enrichment OVERWRITE
+                // the site's own real episode titles with "EP 12 - Episode 12". Such
+                // placeholders are now treated as absent so Anikage/Kitsu (or the site's
+                // own title) win instead.
+                val title = ep.title?.takeIf { it.isNotBlank() && !GENERIC_EP_TITLE.matches(it) }
+                result[num] = JikanEpisode(title, ep.aired?.takeIf { it.isNotBlank() })
+            }
+            if (response.hasMore != true && (response.lastVisiblePage ?: page) <= page) break
+            page++
         }
-        AnikotoLog.d("EpisodeMetadataFetcher: Jikan returned ${result.size} episodes")
+        AnikotoLog.d("EpisodeMetadataFetcher: Jikan returned ${result.size} episodes (${minOf(page, MAX_JIKAN_PAGES)} page(s))")
         return result
     }
 
@@ -531,6 +544,10 @@ class EpisodeMetadataFetcher(
     @Serializable
     private data class JikanEpisodesResponse(
         val data: List<JikanEpisodeData> = emptyList(),
+        // ★ session 67: pagination — Jikan serves 100 episodes per page; long shows
+        // (One Piece = 366+ on this site) previously only enriched episodes 1–100.
+        @SerialName("has_more") val hasMore: Boolean? = null,
+        @SerialName("last_visible_page") val lastVisiblePage: Int? = null,
     )
 
     @Serializable
@@ -542,5 +559,12 @@ class EpisodeMetadataFetcher(
 
     companion object {
         private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        /** ★ session 67: Jikan pagination cap — 6 pages × 100 eps = 600 episodes. */
+        private const val MAX_JIKAN_PAGES = 6
+
+        /** ★ session 67: placeholder titles that must NOT override a real title
+         *  (matches "Episode 12", "Episode 12.5", "Ep. 12", "Ep 12", "Chapter 12"). */
+        private val GENERIC_EP_TITLE = Regex("""^\s*(episode|ep\.?|chapter)\s*\d+(\.\d+)?\s*$""", RegexOption.IGNORE_CASE)
     }
 }

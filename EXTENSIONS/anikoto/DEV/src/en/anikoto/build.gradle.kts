@@ -132,7 +132,38 @@ android {
         //     v16.17 = 0/10 streams resolved; v16.18 = 10/10 streams resolved with full
         //     quality ladders (1080p/720p/360p), subtitles, and proxy segment serving OK.
         //     No other behavior changes — catalog/details/covers/episodes code is untouched.
-        val extVersionCode = 18
+        // ★ session 67 / v16.19 (RELEASE): user-tested v16.18 feedback round —
+        //     (1) MISSING SERVERS + SLOW RESOLUTION: the site lists 10 server entries
+        //         (SUB/DUB × HD-1/HD-2/Vidstream-1/Vidstream-2/VidPlay) that collapse to
+        //         just 2 unique streams (live-verified: all SUB entries share data-id
+        //         174612, all DUB entries 174629). v16.18 extracted all 10 in parallel
+        //         (≈10 full extractions, ~60-70 requests) and then DEDUPED the identical
+        //         ladders away — leaving only HD-1/HD-2 visible ("vidstream-1/2 don't
+        //         show") while paying 5× the resolution time ("resolving took a long
+        //         time"). Now: two-phase resolution — tokens resolve to iframes first,
+        //         iframes are GROUPED by stream identity (host+path minus ?s= CDN
+        //         selector, #fragment, /videojs skin), ONE representative per group is
+        //         extracted, and the result is RELABELED for every member server name.
+        //         All 10 servers visible; ~4 extractions instead of 10.
+        //     (2) DEFAULT AUDIO LANGUAGE: v16.18 exposed HLS audio renditions as
+        //         Video.audioTracks; the app hands those to mpv via `audio-add <url> auto`
+        //         — "auto" tracks are never auto-selected, and the app's default-selection
+        //         pass races the async external-track registration, so nothing was
+        //         selected by default ("should have selected English"). Now: renditions
+        //         are BAKED into a /master/ HLS playlist (EXT-X-MEDIA GROUP-ID with
+        //         DEFAULT=YES on English when present, else the first) — mpv sees them as
+        //         INTERNAL tracks and selects the default language on open. Downloads
+        //         unaffected (ffmpeg maps -map 0:a? from the master input).
+        //     (3) SPEED: the 2-30s WebView master fetch now runs ONLY for the last
+        //         s-candidate (was: after every failed OkHttp master per endpoint —
+        //         vidtube.site+bcdn alone burned 2 WebView timeouts per extraction); and
+        //         definitive master-403 (playerHost, s) pairs are remembered process-wide
+        //         and skipped afterwards.
+        //     (4) METADATA: Jikan episode titles paginate (100/page — long shows like
+        //         One Piece only enriched eps 1-100 before); placeholder titles
+        //         ("Episode 12") no longer override the site's real titles; details gains
+        //         the "Episodes" count row and the "24m min" → "24m" duration cleanup.
+        val extVersionCode = 19
         val extVersionId = 11    // ★ STABLE — do NOT bump with versionCode. See EXTENSIONS/anikoto/MEMORY/sites/getsources-migration-and-id-analysis.md §2.
                                   // The source id = MD5("anikoto 180/en/$extVersionId"). Bumping this orphans saved anime.
                                   // Only change if the site's URL structure breaks (domain change).

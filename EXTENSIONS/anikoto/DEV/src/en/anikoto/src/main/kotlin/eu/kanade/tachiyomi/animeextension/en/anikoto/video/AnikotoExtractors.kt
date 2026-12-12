@@ -85,6 +85,15 @@ class AnikotoExtractors(
      * ★ session 54: fetch one getSources/getSourcesNew variant, parse it (plaintext or
      * enc blob), then verify the master m3u8 is fetchable. Returns the [SourcesData]
      * with the pre-fetched master text, or null (caller tries the next candidate).
+     *
+     * ★ session 67: [allowWebView] — the (slow, 2-30s) WebView master fetch now runs only
+     * for the LAST s-candidate. v16.18 attempted it after EVERY failed OkHttp master
+     * (per candidate × per endpoint); a host like vidtube.site whose bcdn master 403s
+     * OkHttp (live-verified 2026-12-12) burned up to two WebView timeouts per
+     * extraction before reaching the working tcdn candidate — the dominant share of
+     * the "resolving video sources takes very long" report.
+     * [candidateTag] ("<playerHost>|<s>") — a DEFINITIVE master-403 records the
+     * (playerHost, s) pair in [hostBadSelectors] so it is skipped process-wide.
      */
     private suspend fun fetchAndVerifySources(
         host: String,
@@ -92,6 +101,8 @@ class AnikotoExtractors(
         dataId: String,
         audioType: String,
         sSuffix: String,
+        allowWebView: Boolean = true,
+        candidateTag: String? = null,
     ): SourcesData? {
         try {
             val url = "https://$host/stream/$endpoint?id=$dataId&type=$audioType$sSuffix"
@@ -108,6 +119,16 @@ class AnikotoExtractors(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val msg = e.message ?: ""
+                // ★ session 67: remember definitive master-403s (player-host × CDN-selector).
+                // vidtube.site+bcdn 403s EVERY call (referer-dependent, live 2026-12-12);
+                // re-probing it on every extraction is pure waste.
+                if (candidateTag != null && msg.contains("HTTP 403") && sSuffix.isNotEmpty()) {
+                    hostBadSelectors.computeIfAbsent(candidateTag.substringBefore('|')) {
+                        java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+                    }.add(candidateTag.substringAfter('|'))
+                    AnikotoLog.i("resolveVidTube: recorded master-403 for $candidateTag — will skip this selector on $host")
+                }
                 AnikotoLog.w("resolveVidTube: master m3u8 NOT fetchable via OkHttp ($endpoint$sSuffix) — ${e.message?.take(60)}")
                 null
             }
@@ -115,7 +136,8 @@ class AnikotoExtractors(
                 return parsed.copy(masterText = masterText)
             }
             // Last resort: WebView (Chrome TLS) can fetch masters that block OkHttp's TLS.
-            if (masterText == null && webViewFetcher != null) {
+            // ★ session 67: only when this candidate is allowed to pay the WebView cost.
+            if (masterText == null && allowWebView && webViewFetcher != null) {
                 try {
                     val webText = webViewFetcher.fetchText(parsed.masterM3u8)
                     if (webText.startsWith("#EXTM3U")) {
@@ -250,7 +272,7 @@ class AnikotoExtractors(
             // non-browser TLS — reachable only via the WebView fallback, so they go LAST).
             // Old order tried tcdn first for no-s iframes (Vidstream-2/1beta), forcing the
             // fragile WebView detour on every fresh episode.
-            val sCandidates = buildList {
+            val allSCandidates = buildList {
                 if (!sParam.isNullOrBlank()) add(sParam)
                 add("bcdn") // session 56: the OkHttp-friendly CDN (ncdn.imgnex.top) — try first
                 for (m in Regex("\"([a-z0-9_]{2,12})\"!==s").findAll(pageHtml)) add(m.groupValues[1])
@@ -258,6 +280,19 @@ class AnikotoExtractors(
                 add("tcdn") // session 54 CDN — master 403s non-browser TLS since ~2026-09-13
                 add("")     // default CDN — works in browsers; kept for future-proofing
             }.distinct().take(6)
+            // ★ session 67: drop (playerHost, s) pairs that returned a DEFINITIVE master-403
+            // earlier in this process (e.g. vidtube.site+bcdn — live verified to 403 on
+            // every call). The blank default CDN is never recorded (it is the only
+            // WebView-reachable fallback for some episodes). If every candidate were
+            // recorded bad, keep the full list (self-heal).
+            val bad = hostBadSelectors[host]
+            val sCandidates = when {
+                bad.isNullOrEmpty() || bad.containsAll(allSCandidates) -> allSCandidates
+                else -> allSCandidates.filter { it !in bad }
+            }
+            if (sCandidates.size < allSCandidates.size) {
+                AnikotoLog.i("resolveVidTube: skipping recorded-bad selectors on $host: ${allSCandidates.filter { it in (bad ?: emptySet()) }.joinToString(", ")}")
+            }
 
             // ★ session 60: a candidate wins only when master AND ≥1 variant verify; otherwise
             // we FALL THROUGH to the next candidate instead of aborting (see class kdoc).
@@ -298,8 +333,12 @@ class AnikotoExtractors(
             val allLoadedLadders = mutableListOf<List<VariantData>>()
             for (s in sCandidates) {
                 val sSuffix = if (s.isBlank()) "" else "&s=" + URLEncoder.encode(s, "UTF-8")
-                val candidate = fetchAndVerifySources(host, "getSourcesNew", dataId, audioType, sSuffix)
-                    ?: fetchAndVerifySources(host, "getSources", dataId, audioType, sSuffix)
+                // ★ session 67: the expensive WebView master fetch is reserved for the
+                // LAST candidate; earlier candidates must resolve via OkHttp (or fail fast).
+                val allowWebView = s == sCandidates.last()
+                val candidateTag = "$host|$s"
+                val candidate = fetchAndVerifySources(host, "getSourcesNew", dataId, audioType, sSuffix, allowWebView, candidateTag)
+                    ?: fetchAndVerifySources(host, "getSources", dataId, audioType, sSuffix, allowWebView, candidateTag)
                     ?: continue
                 // Defensive: the master text was already fetched + verified inside
                 // fetchAndVerifySources (that's how the working CDN was chosen).
@@ -944,6 +983,12 @@ class AnikotoExtractors(
         // requests, overwhelming the CDN. The semaphore limits each server's variant
         // fetches to 2 at a time — enough for parallelism but safe for CDNs.
         private val variantSemaphore = Semaphore(2)
+
+        // ★ session 67: playerHost → s-selectors that returned a DEFINITIVE master-403
+        // (see [fetchAndVerifySources]). Process-wide on purpose — survives per-episode
+        // resolution AND extractor re-instantiation, so a permanently-403 (host, s) pair
+        // costs at most one probe per app run. The blank default CDN is never recorded.
+        private val hostBadSelectors = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
 
         // ★ session 29: DESKTOP Chrome UA (not mobile). The cdn.mewstream.buzz WAF rejects
         // mobile UAs — verified via the reference Next.js project which uses this exact UA
