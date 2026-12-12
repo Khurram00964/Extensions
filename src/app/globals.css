@@ -1,0 +1,210 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ───────────────────────────────────────────────────────────────────────
+ * Dark Neon Design System — tokens
+ * (see DESIGN_REFERENCE.md §2 / §19). The page is dark-only, so :root
+ * and .dark share the same dark neon palette.
+ * ─────────────────────────────────────────────────────────────────────── */
+@theme inline {
+  /* shadcn/ui token shims (kept so Card / Badge / Button keep working) */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* ── Dark Neon surfaces (DESIGN §2.1) ────────────────────────────── */
+  --color-bg-base: #1e1e24;
+  --color-bg-surface: #28282f;
+  --color-bg-sidebar: #242430;
+  --color-bg-elevated: #333340;
+
+  /* ── Neon accents (DESIGN §2.2) ──────────────────────────────────── */
+  --color-accent-lime: #bcff5f;
+  --color-accent-sky: #5fc9ff;
+  --color-accent-coral: #ff5f7e;
+
+  /* ── Text hierarchy (DESIGN §2.3) ────────────────────────────────── */
+  --color-text-secondary: #c8c8d4;
+  --color-text-muted: #8888a0;
+  --color-text-dim: #55556a;
+
+  /* ── Glow shadows (DESIGN §2.5) ──────────────────────────────────── */
+  --shadow-glow-lime: 0 0 20px rgba(188, 255, 95, 0.2);
+  --shadow-glow-sky: 0 0 20px rgba(95, 201, 255, 0.2);
+  --shadow-glow-coral: 0 0 20px rgba(255, 95, 126, 0.2);
+  --shadow-glow-step: rgba(188, 255, 95, 0.125) 0px 0px 12px;
+}
+
+/* Dark Neon is the only theme — set both :root and .dark to the same values
+   so shadcn components (which reference these vars) render dark. */
+:root,
+.dark {
+  --radius: 0.625rem;
+
+  /* Surfaces */
+  --background: #1e1e24;
+  --foreground: #ffffff;
+  --card: #28282f;
+  --card-foreground: #ffffff;
+  --popover: #242430;
+  --popover-foreground: #ffffff;
+
+  /* Lime is the primary accent */
+  --primary: #bcff5f;
+  --primary-foreground: #1e1e24;
+
+  /* Sky is the secondary accent */
+  --secondary: #333340;
+  --secondary-foreground: #c8c8d4;
+  --muted: #333340;
+  --muted-foreground: #8888a0;
+  --accent: #5fc9ff;
+  --accent-foreground: #1e1e24;
+
+  /* Coral is destructive */
+  --destructive: #ff5f7e;
+
+  /* Borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --input: rgba(255, 255, 255, 0.08);
+  --ring: rgba(188, 255, 95, 0.3);
+
+  /* Chart palette */
+  --chart-1: #bcff5f;
+  --chart-2: #5fc9ff;
+  --chart-3: #ff5f7e;
+  --chart-4: #c8c8d4;
+  --chart-5: #55556a;
+
+  /* Sidebar */
+  --sidebar: #242430;
+  --sidebar-foreground: #c8c8d4;
+  --sidebar-primary: #bcff5f;
+  --sidebar-primary-foreground: #1e1e24;
+  --sidebar-accent: rgba(188, 255, 95, 0.07);
+  --sidebar-accent-foreground: #bcff5f;
+  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --sidebar-ring: rgba(188, 255, 95, 0.3);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    color-scheme: dark;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    /* Clean flat dark canvas. The structured grid + dots live in page.tsx
+       as fixed overlays (kept there so they sit below content with -z-10).
+       No colorful radials — the background is deliberately neutral so the
+       accent colors come from the content (cards, buttons) instead. */
+    background-color: #1e1e24;
+    min-height: 100dvh;
+  }
+
+  /* Tabular-nums for mono numbers, used everywhere via .font-mono */
+  .font-mono,
+  [class*="font-mono"] {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1, "zero" 1;
+  }
+}
+
+/* ── Background texture utilities ─────────────────────────────────────── */
+/* Faint line grid — the primary structured background pattern. */
+@utility line-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+/* Faint dot grid — restored per user request; sits on top of the line grid
+   at a larger spacing so the two patterns don't fight each other. */
+@utility dot-grid {
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.06) 1.1px,
+    transparent 1.1px
+  );
+  background-size: 44px 44px;
+}
+
+@utility noise-bg {
+  position: relative;
+}
+.noise-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ── Custom scrollbar (DESIGN §15) ────────────────────────────────────── */
+@utility custom-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+/* Respect reduced motion — nothing animated now, but keep the scroll guard. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
