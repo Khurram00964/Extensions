@@ -17,11 +17,11 @@
 | **versionId** | `11` (STABLE) | Bumping orphans saved anime. NEVER change. |
 | **Package** | `eu.kanade.tachiyomi.animeextension.en.anikoto180` | Distinguishes from other publishers (s49) |
 | **extClass** | `eu.kanade.tachiyomi.animeextension.en.anikoto.Anikoto` | FULL path, no leading dot (applicationId ≠ source package) |
-| **versionCode** | `17` | Bump per build. v16.17 (session 65) supersedes the 16.13 dist release and the 16.14–16.16 test builds (codes 14–16) — devices on ANY of them get the in-app update |
-| **versionName** | `16.17` | = `16.<extVersionCode>` (auto-derived) |
+| **versionCode** | `19` | Bump per build. v16.19 (session 67) — all servers visible + fast resolution + default audio language + metadata fixes |
+| **versionName** | `16.19` | = `16.<extVersionCode>` (auto-derived) |
 | **Target site** | `anikototv.to` | |
 | **Signing key** | `anikoto-release.jks` (alias `anikoto`) | ★ session 65: NEW keystore (the old one exists only as Actions secrets on the old repo, unreachable) — uploaded as secret `ANIKOTO_KEYSTORE_BASE64` on `Khurram00964/Extensions`; backup copy kept by the project owner |
-| **Current release** | `aniyomi-en.anikoto180-v16.17-release.apk` | ★ session 65: multi-audio + concurrent downloads + self-healing pipeline — see session log 2026-12-12 |
+| **Current release** | `aniyomi-en.anikoto180-v16.19-release.apk` | ★ session 67: all server names visible (two-phase grouping), ~2.5× faster resolution, default audio language pre-selected (baked master playlist), Jikan pagination + placeholder-title guard — see session log 2026-12-12 |
 
 ## Build (⚠️ GitHub Actions ONLY — never install the Android SDK in a sandbox)
 

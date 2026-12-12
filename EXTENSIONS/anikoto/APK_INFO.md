@@ -1,7 +1,7 @@
 # AniKoto 180 — Extension APK Information Sheet
 
-> Generated: 2026-06-26 (session 49) · Updated: 2026-12-12 (sessions 65–66) · By: Confused_Creature (180)
-> Current version: v16.18 (versionCode=18) — published 2026-12-12 from Khurram00964/Extensions
+> Generated: 2026-06-26 (session 49) · Updated: 2026-12-12 (sessions 65–67) · By: Confused_Creature (180)
+> Current version: v16.19 (versionCode=19) — published 2026-12-12 from Khurram00964/Extensions
 
 ---
 
@@ -9,12 +9,13 @@
 
 | Property | Value |
 |----------|-------|
-| **File name** | `aniyomi-en.anikoto180-v16.18-release.apk` |
-| **File size** | 308,483 B (~301 KB) |
-| **Download** | `https://github.com/Khurram00964/Extensions/releases/latest/download/aniyomi-en.anikoto180-v16.18-release.apk` |
+| **File name** | `aniyomi-en.anikoto180-v16.19-release.apk` |
+| **File size** | 314,522 B (~307 KB) |
+| **APK SHA-256** | `51baa902a6e5e89222aeeeb14876a99a09f0a8664c75f933f9f772d7d0a4d022` |
+| **Download** | `https://github.com/Khurram00964/Extensions/releases/latest/download/aniyomi-en.anikoto180-v16.19-release.apk` |
 | **App label** | AniKoto 180 |
 | **Package name** | `eu.kanade.tachiyomi.animeextension.en.anikoto180` |
-| **Version** | `16.18` (versionCode=18) — fixes the v16.17 "hoster list is empty" regression (Kotlin four-trailing-quotes regex trap — 7 quote-ending regexes rewritten as escaped strings); verified 10/10 streams resolve with full quality ladders |
+| **Version** | `16.19` (versionCode=19) — all servers visible again + ~2.5× faster resolution (two-phase token→iframe grouping), default audio language pre-selected (renditions baked into the master playlist with DEFAULT:YES on English), Jikan title pagination for long shows, placeholder-title guard, details Episodes row + duration cleanup |
 | **Extension versionId** | `11` (STABLE — do NOT change) |
 | **Extension class** | `eu.kanade.tachiyomi.animeextension.en.anikoto.Anikoto` (FULL path, no leading dot) |
 | **ext-lib version** | 16 (versionName must start with "16.") |
@@ -123,12 +124,18 @@ This ID is derived from the extension **name** (lowercase), **language**, and **
 
 ## Features
 
-### Video Servers (priority order for auto-select)
-1. VidCloud-1 (vidwish.live) — OkHttp
-2. VidPlay-1 (vidtube.site) — OkHttp
-3. Vidstream-2 (megaplay.buzz → cdn.mewstream.buzz) — WebView fallback (Chrome TLS)
-4. HD-1 (megaplay.buzz) — same as Vidstream-2
-5. Kiwi-Stream (mewcdn.online → vibeplayer.site) — OkHttp (when mapper provides streaming; toggleable)
+### Video Servers (all visible since v16.19 — identical streams are served under every site server name)
+1. HD-1 (megaplay.buzz) — OkHttp (bcdn/tcdn candidates)
+2. HD-2 (megaplay.buzz) — OkHttp
+3. Vidstream-1 (megaplay.buzz/videojs player skin) — OkHttp
+4. Vidstream-2 (megaplay.buzz) — OkHttp
+5. VidPlay (vidtube.site) — OkHttp (bcdn master 403s with a vidtube Referer — skipped via the recorded-bad-selector memory, tcdn wins)
+6. Kiwi-Stream + other mapper servers (mewcdn.online → vibeplayer.site) — OkHttp (when mapper provides streaming; toggleable)
+
+> ★ session 67: the site lists 10–15 entries (SUB/HSUB/DUB × servers) that collapse to a
+> few unique data-ids. Two-phase resolution extracts ONE representative per unique
+> stream and relabels it for every server name — the full list shows, and resolution
+> is ~2.5× faster. See `MEMORY/session-logs/2026-12-12_session-67_all-servers-visible-fast-resolution.md`.
 
 ### Audio Types
 - SUB (subbed)
@@ -216,6 +223,8 @@ Thank the Confused_creature_180
 | v16.14 WebView-URL fix markers (`getAnimeUrl`, `animeSlug`, `SINGLE variant`, `best partial`) | Present ✅ (session 61 dex check) |
 | v16.15 domain-logic + ladder-scan markers (`already-verified master`, `richer ladder`, `About missing qualities`, `Vidstream-1`) | Present ✅ (session 62 dex check) |
 | v16.16 yuzono-alignment markers (`animeWatchPath`, `docHeaders`, `resolveDirectM3u8`, `mapperServerDisplayName`, `HOST_MAP`, MegaPlay HMAC secret) | Present ✅ (session 63 dex check) |
+| v16.18 four-quotes-fix markers (`data-id=["']`, `NAME="([^"]+)"` escaped forms) | Present ✅ (session 66 dex check) |
+| v16.19 markers (`resolveIframeForTask`, `streamGroupKey`, `serveMasterPlaylist`, `EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"`, `skipping recorded-bad selectors`, `has_more` Jikan pagination) | Present ✅ (session 67 dex check) |
 | v16.12 Smart Search strings (`wrap the anime title in`, `Copy response`, `gemini-3.1-flash-lite`, `Your phrase`, `Query: `) | Present ✅ (session 58 dex check) |
 
 ---
@@ -280,4 +289,4 @@ keytool -printcert -jarfile aniyomi-en.anikoto180-v16.16-release.apk | grep SHA2
 
 ---
 
-*This document contains all critical information about the AniKoto 180 extension APK v16.16. Keep it with the keystore backup.*
+*This document contains all critical information about the AniKoto 180 extension APK v16.19. Keep it with the keystore backup.*

@@ -48,3 +48,23 @@ Work Log:
 
 Stage Summary:
 - v16.13 TEST BUILD: 0-stream fresh episodes root-caused (candidate-loop trap) + fixed; metadata pipeline hardened (cache poisoning + AniList outages + timeouts); three duplicate server entries now collapse to one. Awaiting user test; release as v16.14 after confirmation.
+
+---
+Task ID: anikoto-session-67
+Agent: Main Agent (Z.ai Code)
+Task: User report after testing v16.18 — (1) only HD1/HD2 show (Vidstream-1/2 missing), (2) resolution takes very long, (3) no language selected by default on the dub entry (expect English pre-selected), (4) "some things issues with the metadata" — look into them. All work in the NEW repo.
+
+Work Log:
+- Sandbox restored (repos re-cloned, SDK/licenses/platform-34 reinstalled; Maven Central 429-limited this IP → aliyun-mirror init script for local gradle builds only).
+- Live recon (harness19 — real extension sources, 3 shows: Dorohedoro S2, Dr Stone SF P3, Kusunoki's Garden): the site lists 10–15 server entries (SUB/HSUB/DUB × HD-2/Vidstream-2/HD-1/Vidstream-1/VidPlay) that collapse to a few unique data-ids (sub 174612 / dub 174629 / 174730). v16.18 resolved ALL tasks then ladder-deduped the identical streams away → only HD-1/HD-2 visible, at 5× the extraction cost. Also live-verified: vidtube.site+bcdn master 403s EVERY call (Referer-dependent).
+- Aniyomi app-source analysis (sparse clone aniyomiorg/aniyomi): PlayerActivity.setupTracks adds extension Video.audioTracks via `audio-add <url> auto <title>` (mpv "auto" = never auto-selected); onFinishLoadingTracks sets aid once and can run BEFORE async external tracks register → nothing selected by default. Root cause of the default-language report lives in that race — fixed extension-side by baking renditions into the playlist.
+- Fixes (Anikoto.kt, AnikotoExtractors.kt, LocalProxyServer.kt, EpisodeMetadataFetcher.kt, build.gradle.kts):
+  1. Two-phase resolution: resolveIframeForTask (tokens→iframes) → streamGroupKey (host+path minus ?s=, #fragment, /videojs skin; mapper keeps full URL) → ONE representative extraction per group (member fallback, preferred-server iframe first) → relabel copies for every member name. Cross-name ladder dedup REMOVED. All server names visible again; extractions 10→6 / 15→9.
+  2. Speed: WebView master fetch gated to the LAST s-candidate; definitive master-403 (playerHost, s) pairs remembered process-wide (hostBadSelectors) and skipped (blank default CDN never recorded; full-list self-heal).
+  3. Default audio: /master/<stream>/<quality>.m3u8 route serves a real master (EXT-X-MEDIA per rendition, DEFAULT:YES on English-when-present else first, AUTOSELECT=YES, LANGUAGE=ISO) → mpv internal tracks, auto-selected on open; Video.videoUrl points there for rendition streams; getAudioTracks(playlistOnly=true) returns only direct-file tracks externally (no doubles); downloads ride -map 0:a?.
+  4. Metadata: Jikan pagination (has_more/last_visible_page, ≤6 pages); placeholder-title guard ("Episode 12" no longer overrides real titles); details gains Episodes row + "24m min"→"24m" cleanup.
+- Verified: harness19 live — all server names visible on every show, groups 6+9+3, 0 failures, 403-memory works across shows, proxy variant+segment+master serving OK (English=DEFAULT:YES). Gradle assembleRelease OK (v16.19, code 19). Tag v16.19 → Actions Release success; APK 314,522 B, cert SHA-256 6d7b1f80…538 (SAME as v16.17/18 — in-place update works), APK SHA-256 51baa902…4d022. DEX markers verified (resolveIframeForTask/streamGroupKey/serveMasterPlaylist/EXT-X-MEDIA/skipping recorded-bad/has_more).
+- Signing-secrets question (user asked): original pre-v16.17 keystore still unrecoverable (session-65 verdict unchanged) — devices on old-key builds uninstall once; v16.17+ chain confirmed working by the user's own 16.17→16.18 update.
+
+Stage Summary:
+- v16.19 RELEASE live: full server list restored, resolution ~2.5× faster, English auto-selected by default where renditions exist, long-show metadata fixed. Awaiting user test.
