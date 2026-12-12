@@ -96,7 +96,29 @@ android {
         //     Side effect (documented, session-58 precedent): devices on the 16.14-16.16
         //     test builds (codes 14-16) are not offered the 16.13 in-app update — they
         //     sideload the identical-code APK or wait for the next dist release.
-        val extVersionCode = 13
+        // ★ session 65 / v16.17 (RELEASE): multi-audio + concurrent downloads + reliability —
+        // (1) TRUE multi-audio: HLS audio renditions (#EXT-X-MEDIA TYPE=AUDIO) and player
+        //     tracks with kind="audio" are parsed and surfaced as Video.audioTracks (proxied
+        //     same-origin via /audio/, /aseg/, /amap/, /atrack/ routes) — the Anichi
+        //     reference mechanism. Previously audio tracks were either ignored or mis-served
+        //     as subtitles; now in-stream language switching works.
+        // (2) Concurrent downloads fixed: the single swap-and-stop proxy was replaced by a
+        //     PER-EPISODE proxy registry (cap 4, idle-eviction) — opening/downloading a second
+        //     episode no longer kills the first one's proxy.
+        // (3) Self-healing segment URLs (yuzono parity): on segment failure the variant
+        //     playlist (then the master) is re-fetched and segment URLs re-minted in place;
+        //     plus a 2-minute proactive refresh — long downloads survive expiring CDN URLs.
+        // (4) Anti-bot pages (HTML/JSON with HTTP 200) are rejected before caching — no more
+        //     corrupted downloads.
+        // (5) Servers: retries (2x + backoff) on /ajax/server/list + /ajax/server?get=,
+        //     alphanumeric data-id regex (future-proof), dedup key now includes the full
+        //     quality ladder (a thin mirror can no longer collapse a rich CDN server).
+        // (6) Qualities: ladders are MERGED across CDN candidates (missing qualities filled
+        //     in from whichever candidate loaded them) + standard-ladder label snapping
+        //     (1088 → 1080p) + height extracted from NAME when RESOLUTION is missing.
+        // ★ v16.17 (code 17) supersedes the 16.14–16.16 test builds (codes 14–16) — devices
+        //   on ANY of them get the in-app update.
+        val extVersionCode = 17
         val extVersionId = 11    // ★ STABLE — do NOT bump with versionCode. See EXTENSIONS/anikoto/MEMORY/sites/getsources-migration-and-id-analysis.md §2.
                                   // The source id = MD5("anikoto 180/en/$extVersionId"). Bumping this orphans saved anime.
                                   // Only change if the site's URL structure breaks (domain change).

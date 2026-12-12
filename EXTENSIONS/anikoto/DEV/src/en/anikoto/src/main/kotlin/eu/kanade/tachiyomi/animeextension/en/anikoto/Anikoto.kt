@@ -700,8 +700,20 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
 
     // ── ★ Video pipeline (Stage 4) ───────────────────────────────────────
     // Per WORKSPACE/WORKFLOW/04_VIDEO_EXTRACTION_PLAYBACK/ANIKOTO/extraction-flows.md
+    //
+    // ★ session 65: PER-EPISODE PROXY REGISTRY — fixes concurrent downloads.
+    // The old single `activeProxyServer` was STOPPED whenever ANY other episode was opened
+    // (getHosterList → swap-and-stop), which killed every in-flight download/playback of
+    // the previous episode (the exact user-reported "downloading multiple episodes at the
+    // same time crashes the old one" bug). Now every episode gets its OWN LocalProxyServer
+    // (own port, own caches, own idle timer); re-opening the SAME episode only replaces
+    // that episode's server. The registry is capped — the idle-most server is stopped when
+    // the cap is exceeded — and every server still self-stops after 10 idle minutes.
+    private val proxyServers = java.util.concurrent.ConcurrentHashMap<String, LocalProxyServer>()
+    private val proxyServerLock = Any()
 
-    private var activeProxyServer: LocalProxyServer? = null
+    /** Max simultaneously alive proxy servers (one per episode in active use). */
+    private val maxConcurrentProxyServers = 4
 
     override suspend fun getHosterList(episode: SEpisode): List<Hoster> {
         AnikotoLog.i("========== getHosterList START ==========")
@@ -726,11 +738,13 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
                 val primaryTasks = mutableListOf<HosterTask>()
                 try {
                     AnikotoLog.d("PATH A: GET $baseUrl/ajax/server/list?servers=${AnikotoLog.trunc(meta.dataIds, 50)}")
-                    val primaryResp = client.newCall(
+                    // ★ session 65: RETRY — a single transient failure (Wi-Fi blip, 502) used to
+                    // silently drop EVERY primary server for the episode. Two attempts, 500ms apart.
+                    val primaryResp = fetchWithRetry(
                         // ★ session 64 review: URL-encode dataIds — a no-op for today's numeric CSV
                         // but future-proof against base64 '+'/'=' being decoded as space.
-                        GET("$baseUrl/ajax/server/list?servers=${URLEncoder.encode(meta.dataIds, "UTF-8")}", xhrHeaders("$baseUrl/watch/${meta.slug}/ep-1"))
-                    ).awaitSuccess()
+                        GET("$baseUrl/ajax/server/list?servers=${URLEncoder.encode(meta.dataIds, "UTF-8")}", xhrHeaders("$baseUrl/watch/${meta.slug}/ep-1")),
+                    )
                     val pJson = json.decodeFromString<ServerListResponse>(primaryResp.body.string())
                     AnikotoLog.d("PATH A: parsed status=${pJson.status}, result HTML length = ${pJson.result.length}")
                     if (pJson.status == 200 && pJson.result.isNotEmpty()) {
@@ -774,9 +788,8 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
                     try {
                         val mapperUrl = "https://mapper.nekostream.site/api/mal/${meta.malId}/${meta.epNum}/${meta.timestamp}"
                         AnikotoLog.d("PATH B: GET $mapperUrl")
-                        val mapperResp = client.newCall(
-                            GET(mapperUrl, xhrHeaders("$baseUrl/watch/${meta.slug}/ep-1"))
-                        ).awaitSuccess()
+                        // ★ session 65: RETRY for the same reason as PATH A.
+                        val mapperResp = fetchWithRetry(GET(mapperUrl, xhrHeaders("$baseUrl/watch/${meta.slug}/ep-1")))
                         val mapperBody = mapperResp.body.string()
                         AnikotoLog.d("PATH B: response (first 300 chars) = ${AnikotoLog.trunc(mapperBody, 300)}")
                         val mapperJson = json.parseToJsonElement(mapperBody) as? kotlinx.serialization.json.JsonObject
@@ -857,12 +870,16 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         // The site now exposes several server entries (Vidstream-2, Vidstream-1beta, HD-2)
         // that resolve to the SAME player iframe + data-id (verified live 2026-09-17 on
         // Exiled Heavy Knight ep-12) → identical variant/segment URLs. Serving 3 identical
-        // hosters wastes resolution time and clutters the server picker. Dedup key = audio
-        // label + first segment URL (same data-id + same CDN ⇒ same file). When duplicates
+        // hosters wastes resolution time and clutters the server picker. When duplicates
         // disagree on label, keep the one matching the user's preferred server.
+        // ★ session 65: the dedup key now includes the FULL quality ladder — the old
+        // first-segment-only key collapsed servers that shared one segment URL but carried
+        // DIFFERENT ladders (a rich CDN and a thin mirror behind the same data-id), which
+        // could permanently hide qualities when the thin copy won the dedup.
         val dedupedStreams = run {
             fun dedupKey(s: AudioStream): String =
-                s.audioLabel + "|" + (s.variants.firstOrNull()?.segments?.firstOrNull()?.url ?: "")
+                s.audioLabel + "|" + s.variants.joinToString(",") { it.quality } + "|" +
+                    (s.variants.firstOrNull()?.segments?.firstOrNull()?.url ?: "")
             val byKey = linkedMapOf<String, AudioStream>()
             for (stream in resolvedStreams) {
                 val key = dedupKey(stream)
@@ -896,9 +913,23 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         val proxyBaseUrl = server.start()
         AnikotoLog.i("getHosterList: proxy started at $proxyBaseUrl (prefetch=${server.prefetchCount}%)")
 
-        // Stop old proxy if any
-        activeProxyServer?.stop()
-        activeProxyServer = server
+        // ★ session 65: register per-episode — replace ONLY this episode's previous server
+        // (re-open) and enforce the concurrency cap (stop the idle-most). Other episodes'
+        // servers (e.g. an in-flight download of a different episode) keep running untouched.
+        synchronized(proxyServerLock) {
+            proxyServers.remove(episode.url)?.let { old ->
+                AnikotoLog.i("getHosterList: stopping THIS episode's previous proxy (${old.idleMs() / 1000}s idle)")
+                runCatching { old.stop() }
+            }
+            while (proxyServers.size >= maxConcurrentProxyServers) {
+                val eldest = proxyServers.entries.minByOrNull { it.value.idleMs() } ?: break
+                AnikotoLog.i("getHosterList: proxy cap reached — stopping idle-most server (idle ${eldest.value.idleMs() / 1000}s)")
+                proxyServers.remove(eldest.key)
+                runCatching { eldest.value.stop() }
+            }
+            proxyServers[episode.url] = server
+            AnikotoLog.i("getHosterList: proxy registry now holds ${proxyServers.size} server(s)")
+        }
 
         // ── Build Video objects, grouped by server ────────────────────────
         // ★ Return MULTIPLE Hosters — one per server name. Each Hoster becomes a
@@ -914,6 +945,15 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         val allVideos = mutableMapOf<String, MutableList<Video>>()
         for ((streamIndex, stream) in dedupedStreams.withIndex()) {
             val subtitleTracks = server.getSubtitleTracks(streamIndex)
+            // ★ session 65: TRUE MULTI-AUDIO — HLS audio renditions (#EXT-X-MEDIA TYPE=AUDIO)
+            // and player-reported audio tracks (kind="audio") are surfaced to the app as
+            // Video.audioTracks, so the user can switch audio INSIDE one playing video
+            // (Anichi-reference mechanism). The SUB/DUB/HSUB separate entries stay as they
+            // were (site-level audio versions); this adds the in-stream language tracks.
+            val audioTracks = server.getAudioTracks(streamIndex)
+            if (audioTracks.isNotEmpty()) {
+                AnikotoLog.i("  audioTracks for ${stream.hosterName} [${stream.audioLabel}]: ${audioTracks.joinToString { it.lang }}")
+            }
             for (variant in stream.variants) {
                 val videoUrl = "$proxyBaseUrl/variant/$streamIndex/${variant.quality}.m3u8"
                 val title = "${stream.audioLabel} - ${variant.quality}"
@@ -921,7 +961,7 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
                 AnikotoLog.d("  Video: ${stream.hosterName} - $title -> $videoUrl")
                 val video = Video(
                     videoUrl, title, resolution, null, null, false,
-                    subtitleTracks, emptyList(), emptyList(),
+                    subtitleTracks, audioTracks, emptyList(),
                     emptyList(), // ★ no mpvArgs — reference doesn't use them
                     emptyList(), emptyList(), "",
                     false, // ★ initialized=false — forces resolveVideo on each switch
@@ -974,9 +1014,10 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
             } else {
                 val encToken = URLEncoder.encode(task.token, "UTF-8")
                 AnikotoLog.d("resolveStreamForTask: GET $baseUrl/ajax/server?get=${AnikotoLog.trunc(encToken, 50)}")
-                val resolveResp = client.newCall(
-                    GET("$baseUrl/ajax/server?get=$encToken", xhrHeaders("$baseUrl/watch/$slug/ep-1"))
-                ).awaitSuccess()
+                // ★ session 65: RETRY — a single transient failure dropped the whole server.
+                val resolveResp = fetchWithRetry(
+                    GET("$baseUrl/ajax/server?get=$encToken", xhrHeaders("$baseUrl/watch/$slug/ep-1")),
+                )
                 val resolveJson = json.decodeFromString<ServerResponse>(resolveResp.body.string())
                 if (resolveJson.status != 200) {
                     AnikotoLog.e("resolveStreamForTask: ${task.label} — resolve status=${resolveJson.status}")
@@ -1038,9 +1079,13 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
 
     override suspend fun resolveVideo(video: Video): Video? {
         AnikotoLog.i("resolveVideo: CALLED for ${video.videoTitle} (url=${AnikotoLog.trunc(video.videoUrl, 60)})")
-        AnikotoLog.i("resolveVideo: subtitleTracks=${video.subtitleTracks.size}, initialized=${video.initialized}")
-        // Cancel any in-flight prefetch — the player is switching to a new video.
-        activeProxyServer?.onQualitySwitch()
+        AnikotoLog.i("resolveVideo: subtitleTracks=${video.subtitleTracks.size}, audioTracks=${video.audioTracks.size}, initialized=${video.initialized}")
+        // Cancel in-flight prefetch — but ONLY on the proxy server that OWNS this video.
+        // ★ session 65: with multiple concurrent proxies (one per episode), cancelling on ALL
+        // of them would stall other episodes' active downloads.
+        proxyServers.values
+            .firstOrNull { video.videoUrl.startsWith(it.baseUrl) }
+            ?.onQualitySwitch()
         // Return the video unchanged. The app re-opens the videoUrl → mpv re-initializes
         // the stream → reads PAT/PMT → auto-selects the first audio track → audio works.
         // This matches the v16.4 reference's resolveVideo (returns video unchanged).
@@ -1149,7 +1194,32 @@ class Anikoto : AnimeHttpSource(), ConfigurableAnimeSource {
         /** ★ session 60: hard ceiling for the episode-metadata enrichment phase. */
         private const val METADATA_ENRICH_TIMEOUT_MS = 25_000L
 
+        /** ★ session 65: retry policy for the site's AJAX endpoints. */
+        private const val AJAX_RETRY_ATTEMPTS = 2
+        private const val AJAX_RETRY_BACKOFF_MS = 500L
+
         // Preference keys and defaults have been moved to AnikotoSettings.kt.
         // Access them through `settings.*` (e.g. settings.preferredQuality).
+    }
+
+    /**
+     * ★ session 65: run a GET with N attempts + backoff. Returns the last response (the
+     * caller checks its `status` field). Transient transport errors (timeout, 502/503) no
+     * longer silently zero out the whole server list — the reported "servers not working".
+     */
+    private suspend fun fetchWithRetry(request: Request): okhttp3.Response {
+        var lastError: Exception? = null
+        repeat(AJAX_RETRY_ATTEMPTS) { attempt ->
+            try {
+                return client.newCall(request).awaitSuccess()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                AnikotoLog.w("fetchWithRetry: attempt ${attempt + 1}/$AJAX_RETRY_ATTEMPTS failed for ${AnikotoLog.trunc(request.url.toString(), 80)} — ${e.message?.take(60)}")
+                if (attempt < AJAX_RETRY_ATTEMPTS - 1) kotlinx.coroutines.delay(AJAX_RETRY_BACKOFF_MS)
+            }
+        }
+        throw lastError ?: RuntimeException("fetch failed")
     }
 }

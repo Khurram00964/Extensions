@@ -291,6 +291,11 @@ class AnikotoExtractors(
             var partialLabel = ""
             var fullVariantCount = 0
             val seenMasters = mutableSetOf<String>()
+            // ★ session 65: every candidate's loaded ladder is remembered so the winner's
+            // ladder can be TOPPED UP with qualities other candidates managed to load
+            // (a transient 720p/360p variant failure on the winning CDN no longer drops
+            // those qualities — they are filled in from whichever candidate loaded them).
+            val allLoadedLadders = mutableListOf<List<VariantData>>()
             for (s in sCandidates) {
                 val sSuffix = if (s.isBlank()) "" else "&s=" + URLEncoder.encode(s, "UTF-8")
                 val candidate = fetchAndVerifySources(host, "getSourcesNew", dataId, audioType, sSuffix)
@@ -323,6 +328,7 @@ class AnikotoExtractors(
                 seenMasters += dedupKey
                 AnikotoLog.d("resolveVidTube: [4/5] fetching ${variantInfos.size} variant playlists in parallel (NO ad filter)")
                 val variants = loadVariantPlaylists(variantInfos, host)
+                if (variants.isNotEmpty()) allLoadedLadders += variants
                 val label = if (s.isBlank()) "default-CDN" else "s=$s"
                 if (variants.isEmpty()) {
                     AnikotoLog.w("resolveVidTube: candidate s=$s verified but 0 variants loaded — trying next candidate")
@@ -372,7 +378,16 @@ class AnikotoExtractors(
                 AnikotoLog.e("resolveVidTube: no candidate produced a verifiable stream (host=$host, sCandidates=$sCandidates)")
                 return null
             }
-            val variantDataList = chosenVariants
+            // ★ session 65: LADDER MERGE — top the winner up with qualities other candidates
+            // loaded. Fixes "qualities not showing" when the winning CDN transiently 403s one
+            // variant playlist: the quality is now served from whichever candidate had it.
+            var variantDataList = mergeLadders(chosenVariants, allLoadedLadders)
+            if (variantDataList.size > chosenVariants.size) {
+                AnikotoLog.i(
+                    "resolveVidTube: ladder merged ${chosenVariants.size} → ${variantDataList.size} variants " +
+                        "(qualities filled in from other CDN candidates)",
+                )
+            }
             val masterM3u8 = sourcesData.masterM3u8
             AnikotoLog.i("resolveVidTube: m3u8=${AnikotoLog.trunc(masterM3u8, 80)} (winner=$winnerLabel)")
             // ★ session 61: make the "only one quality" case self-explanatory in logs.
@@ -390,11 +405,39 @@ class AnikotoExtractors(
             }
             AnikotoLog.i("resolveVidTube: subs=${sourcesData.tracks.size} track(s)")
 
-            // Step 5: build subtitles
-            val subtitles = sourcesData.tracks.mapNotNull { track ->
-                if (track.file.startsWith("http") && track.label.isNotEmpty()) {
-                    SubtitleData(track.file, track.label, inferLang(track.label))
-                } else null
+            // Step 5: split the player's `tracks` array into subtitles vs audio tracks.
+            // ★ session 65: `kind` is now honored — Anichi-reference parity. Previously ALL
+            // tracks with a URL+label were treated as SUBTITLES, so any kind="audio" track a
+            // server returned was served as a bogus text/vtt subtitle AND the actual audio
+            // versions never surfaced for those servers. kind="thumbnails" entries are now
+            // skipped entirely (they are preview thumbnails, not subtitles).
+            val subtitles = mutableListOf<SubtitleData>()
+            val playerAudioTracks = mutableListOf<AudioTrackData>()
+            for (track in sourcesData.tracks) {
+                if (!track.file.startsWith("http") || track.label.isEmpty()) continue
+                when {
+                    track.kind.equals("audio", true) ->
+                        playerAudioTracks.add(AudioTrackData(track.file, track.label, inferLang(track.label), isPlaylist = false))
+                    track.kind.equals("thumbnails", true) || track.label.equals("thumbnails", true) -> {
+                        // preview thumbnail VTT — not a subtitle track
+                    }
+                    else -> subtitles.add(SubtitleData(track.file, track.label, inferLang(track.label)))
+                }
+            }
+            // ★ session 65: TRUE multi-audio — expose the master's HLS audio renditions
+            // (#EXT-X-MEDIA TYPE=AUDIO) as player-visible audio tracks (Anichi mechanism).
+            val masterTextForAudio = sourcesData.masterText ?: ""
+            val audioRenditions = if (masterTextForAudio.isNotEmpty()) {
+                parseAudioRenditions(masterTextForAudio, masterM3u8)
+            } else {
+                emptyList()
+            }
+            val audioTracks = (playerAudioTracks + audioRenditions).distinctBy { it.url }
+            if (audioTracks.isNotEmpty()) {
+                AnikotoLog.i(
+                    "resolveVidTube: ${audioTracks.size} audio track(s) available: " +
+                        audioTracks.joinToString { "${it.label}(${if (it.isPlaylist) "rendition" else "file"})" },
+                )
             }
 
             val audioLabel = when (audioType) {
@@ -407,14 +450,41 @@ class AnikotoExtractors(
             // fetching segments/subtitles. VidCloud-1 segments (on cloudvideo.lat) 403
             // with vidtube.site Referer; they need vidwish.live. Same pattern for other hosts.
             val streamReferer = "https://$host/"
-            AnikotoLog.i("resolveVidTube: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} subs=${subtitles.size} referer=$streamReferer")
-            return AudioStream(audioType, audioLabel, hosterName, variantDataList, subtitles, streamReferer)
+            AnikotoLog.i("resolveVidTube: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} subs=${subtitles.size} audioTracks=${audioTracks.size} referer=$streamReferer")
+            return AudioStream(
+                audioType, audioLabel, hosterName, variantDataList, subtitles, streamReferer,
+                audioTracks = audioTracks,
+                masterUrl = masterM3u8,
+                iframeUrl = iframeUrl,
+            )
         } catch (e: CancellationException) {
             throw e // ★ session 64 review: never swallow cancellation (matches loadVariantPlaylists invariant)
         } catch (e: Exception) {
             AnikotoLog.e("resolveVidTube: FAILED hoster=$hosterName audio=$audioType", e)
             return null
         }
+    }
+
+    /**
+     * ★ session 65: LADDER MERGE — start from the winner's ladder and fill in any quality
+     * label another candidate managed to load. Within one ladder the highest-bandwidth
+     * copy of each quality wins (snapped labels can collide). Ordering follows the winner,
+     * appended fill-ins go last.
+     */
+    private fun mergeLadders(winner: List<VariantData>, others: List<List<VariantData>>): List<VariantData> {
+        if (others.isEmpty()) return winner
+        val byQuality = linkedMapOf<String, VariantData>()
+        fun put(v: VariantData) {
+            val existing = byQuality[v.quality]
+            if (existing == null || v.bandwidth > existing.bandwidth) byQuality[v.quality] = v
+        }
+        winner.forEach(::put)
+        for (ladder in others) ladder.forEach(::put)
+        // Preserve the winner's order first, then any newly filled-in qualities.
+        val winnerOrder = winner.map { it.quality }.toSet()
+        val winnerPart = byQuality.values.filter { it.quality in winnerOrder } // linked map keeps winner order
+        val extraPart = byQuality.values.filter { it.quality !in winnerOrder }
+        return winnerPart + extraPart
     }
 
     /**
@@ -440,7 +510,7 @@ class AnikotoExtractors(
                             }
                             val segs = parseVariantSegments(varText, v.url, filterAds = false)
                             AnikotoLog.d("resolveVidTube:   variant ${v.quality}: ${segs.size} segments (all kept, no filter)")
-                            if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs) else null
+                            if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs, v.url) else null
                         } catch (e: CancellationException) {
                             throw e // ★ MUST re-throw — never swallow CancellationException
                         } catch (e: Exception) {
@@ -473,6 +543,8 @@ class AnikotoExtractors(
                 AnikotoLog.e("resolveDirectM3u8: not an m3u8 (starts with ${masterText.take(40)})")
                 return null
             }
+            // ★ session 65: multi-audio — expose HLS audio renditions if the master has them.
+            val audioRenditions = parseAudioRenditions(masterText, m3u8Url)
             val variantInfos = parseMasterPlaylist(masterText, m3u8Url)
             if (variantInfos.isEmpty()) {
                 AnikotoLog.e("resolveDirectM3u8: no variants in master m3u8")
@@ -486,7 +558,7 @@ class AnikotoExtractors(
                             try {
                                 val varText = fetchString(v.url, headers)
                                 val segs = parseVariantSegments(varText, v.url, filterAds = false)
-                                if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs) else null
+                                if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs, v.url) else null
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -502,8 +574,13 @@ class AnikotoExtractors(
                 return null
             }
             val audioLabel = if (audioType == "sub") "H-SUB" else "A-DUB"
-            AnikotoLog.i("resolveDirectM3u8: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} referer=$referer")
-            AudioStream(audioType, audioLabel, hosterName, variantDataList, emptyList(), referer)
+            AnikotoLog.i("resolveDirectM3u8: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} audioTracks=${audioRenditions.size} referer=$referer")
+            AudioStream(
+                audioType, audioLabel, hosterName, variantDataList, emptyList(), referer,
+                audioTracks = audioRenditions,
+                masterUrl = m3u8Url,
+                iframeUrl = m3u8Url,
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -579,6 +656,8 @@ class AnikotoExtractors(
                 AnikotoLog.e("resolveKiwi: master is not m3u8 (starts with ${masterText.take(40)})")
                 return null
             }
+            // ★ session 65: multi-audio — Kiwi masters can carry HLS audio renditions too.
+            val audioRenditions = parseAudioRenditions(masterText, effectiveM3u8)
             val variantInfos = parseMasterPlaylist(masterText, effectiveM3u8)
             if (variantInfos.isEmpty()) {
                 AnikotoLog.e("resolveKiwi: no variants in master m3u8")
@@ -597,7 +676,7 @@ class AnikotoExtractors(
                                 val varText = fetchString(v.url, kiwiHeaders(playerReferer))
                                 val segs = parseVariantSegments(varText, v.url, filterAds = false)
                                 AnikotoLog.d("resolveKiwi:   variant ${v.quality}: ${segs.size} segments (no filter)")
-                                if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs) else null
+                                if (segs.isNotEmpty()) VariantData(v.quality, v.bandwidth, v.resolution, segs, v.url) else null
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -622,8 +701,13 @@ class AnikotoExtractors(
             // giving three different referers in one flow, exactly the mismatch that
             // HOST_MAP-mapped hosts would reject).
             val streamReferer = playerReferer
-            AnikotoLog.i("resolveKiwi: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} referer=$streamReferer")
-            return AudioStream(audioType, audioLabel, hosterName, variantDataList, emptyList(), streamReferer)
+            AnikotoLog.i("resolveKiwi: SUCCESS hoster=$hosterName audio=$audioLabel variants=${variantDataList.size} audioTracks=${audioRenditions.size} referer=$streamReferer")
+            return AudioStream(
+                audioType, audioLabel, hosterName, variantDataList, emptyList(), streamReferer,
+                audioTracks = audioRenditions,
+                masterUrl = effectiveM3u8,
+                iframeUrl = iframeUrl,
+            )
         } catch (e: CancellationException) {
             throw e // ★ session 64 review: never swallow cancellation
         } catch (e: Exception) {
@@ -641,6 +725,15 @@ class AnikotoExtractors(
         val resolution: Int,
     )
 
+    /** ★ session 65: standard quality ladder — snap raw heights to the nearest rung so
+     *  titles stay consistent (1920x1088 → "1080p", not "1088p"). Anichi-reference parity. */
+    private val QUALITY_LADDER = intArrayOf(144, 240, 360, 480, 720, 1080, 1440, 2160)
+
+    private fun snapQualityHeight(height: Int): Int {
+        if (height <= 0) return height
+        return QUALITY_LADDER.minByOrNull { kotlin.math.abs(it - height) } ?: height
+    }
+
     private fun parseMasterPlaylist(text: String, masterUrl: String): List<VariantInfo> {
         val base = masterUrl.substringBeforeLast("/") + "/"
         val variants = mutableListOf<VariantInfo>()
@@ -654,14 +747,17 @@ class AnikotoExtractors(
                     val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     val resStr = Regex("RESOLUTION=(\\d+)x(\\d+)").find(line)?.groupValues?.get(2) ?: ""
                     val name = Regex("""NAME="([^"]+)"""").find(line)?.groupValues?.get(1)
-                    val resolution = resStr.toIntOrNull() ?: 0
+                    // ★ session 65: snap RESOLUTION to the standard ladder (1088 → 1080).
+                    val resolution = snapQualityHeight(resStr.toIntOrNull() ?: 0)
                     // ★ session 56: RESOLUTION is the ground truth — megaplay's playlist ships
                     // mislabeled NAMEs (verified live: RESOLUTION=640x360 NAME="480p"), and the
                     // site's own player displays the RESOLUTION height (hls.js level height),
                     // which is why the app showed 480p while the site showed 360p.
-                    // Prefer RESOLUTION; fall back to NAME only when RESOLUTION is missing.
+                    // Prefer RESOLUTION; fall back to NAME (height extracted + snapped); else "auto".
+                    val nameHeight = name?.let { Regex("(\\d{3,4})").find(it)?.groupValues?.get(1)?.toIntOrNull() }
                     val quality = when {
                         resolution > 0 -> "${resolution}p"
+                        nameHeight != null -> "${snapQualityHeight(nameHeight)}p"
                         !name.isNullOrBlank() && name != "Unknown" -> name
                         else -> "auto"
                     }
@@ -672,6 +768,38 @@ class AnikotoExtractors(
             } else { i++ }
         }
         return variants
+    }
+
+    /**
+     * ★ session 65: parse `#EXT-X-MEDIA TYPE=AUDIO` renditions from a master playlist.
+     *
+     * This is the mechanism the Anichi reference uses for TRUE multi-audio: every audio
+     * rendition (URI + NAME/LANGUAGE + GROUP-ID) becomes a player-visible audio track
+     * (`Video.audioTracks`). Without it, a master that carries separate audio renditions
+     * shows one silent/unknown-audio stream with no way to switch languages.
+     *
+     * Returns absolute-URL [AudioTrackData]s (renditions without a URI are muxed into the
+     * TS stream and intentionally NOT returned).
+     */
+    private fun parseAudioRenditions(text: String, masterUrl: String): List<AudioTrackData> {
+        val base = masterUrl.substringBeforeLast("/") + "/"
+        val tracks = mutableListOf<AudioTrackData>()
+        for (raw in text.lines()) {
+            val line = raw.trim()
+            if (!line.startsWith("#EXT-X-MEDIA:") || !line.contains("TYPE=AUDIO", ignoreCase = true)) continue
+            val uri = Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1) ?: continue
+            if (uri.isBlank()) continue // no URI → audio is muxed into the variants' TS
+            val name = Regex("""NAME="([^"]+)"""").find(line)?.groupValues?.get(1) ?: ""
+            val language = Regex("""LANGUAGE="([^"]+)"""").find(line)?.groupValues?.get(1) ?: ""
+            val label = when {
+                name.isNotBlank() -> name
+                language.isNotBlank() -> language
+                else -> continue
+            }
+            val url = if (uri.startsWith("http")) uri else base + uri
+            tracks.add(AudioTrackData(url, label, inferLang(label), isPlaylist = true))
+        }
+        return tracks.distinctBy { it.url }
     }
 
     /**
@@ -818,7 +946,10 @@ class AnikotoExtractors(
         // Also: no Accept-Language header (the reference project sends minimal headers;
         // extra headers can trigger WAF rules).
         private const val BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        private val DATA_ID_REGEX: Pattern = Pattern.compile("""data-id="(\d+)"""")
+        // ★ session 65: accept QUOTED + ALPHANUMERIC data-ids (Anichi reference parity —
+        // `data-id=["']([^"']+)["']`). The old numeric-only `\d+` regex silently killed every
+        // server the day the site moves to base64-style ids.
+        private val DATA_ID_REGEX: Pattern = Pattern.compile("""data-id=["']([^"']+)["']"""")
         private val HOST_REGEX: Pattern = Pattern.compile("https?://([^/]+)")
 
         // ★ session 63: MegaPlay CDN token (yuzono parity) — secret + path signature.
